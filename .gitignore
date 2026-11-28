@@ -1,0 +1,21 @@
+# Gizli anahtarlar
+.env
+.env.*
+!.env.example
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+*.egg-info/
+
+# Üretilen ses ve veritabanı (yerel kalır)
+library/*
+!library/.gitkeep
+db/*
+!db/.gitkeep
+
+# Ableton / OS
+*.asd
+Thumbs.db
+desktop.ini
