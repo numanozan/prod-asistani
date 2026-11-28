@@ -25,6 +25,7 @@ class GenerationResult:
     model: str
     license: str
     params: dict[str, Any] = field(default_factory=dict)  # API'ye giden gerçek parametreler
+    plan: str | None = None  # "free" / "paid"; ücretli bir servis değilse None
 
 
 class SoundGenerator(Protocol):

@@ -1,0 +1,7 @@
+# Repo ve çalışma kopyasında LF; Windows satır sonu uyarılarını keser.
+* text=auto eol=lf
+
+*.wav  binary
+*.asd  binary
+*.als  binary
+*.sqlite binary

@@ -9,7 +9,7 @@ from mcp.server.mcpserver import MCPServer
 
 from adapters.base import GenerationError, GenerationRequest, SoundGenerator
 from adapters.elevenlabs_sfx import ElevenLabsSFX
-from hub import library
+from hub import analysis, library
 
 
 def _load_env() -> None:
@@ -33,6 +33,9 @@ GENERATORS: dict[str, SoundGenerator] = {
 }
 DEFAULT_GENERATOR = "elevenlabs_sfx"
 
+# Ses analizi (librosa, hub/analysis.py). None = analiz yok.
+ANALYZER: library.Analyzer | None = analysis.analyze_file
+
 mcp = MCPServer("prod-asistani")
 
 
@@ -46,43 +49,84 @@ def ping() -> str:
 def generate_sound(
     prompt: str,
     category: str,
-    tags: list[str] | None = None,
+    name: str,
+    tip: str,
+    vibes: list[str] | None = None,
+    bpm: int | None = None,
     duration_seconds: float | None = None,
-    loop: bool = False,
     prompt_influence: float | None = None,
     generator: str = DEFAULT_GENERATOR,
 ) -> dict:
-    """Metinden ses üretir, WAV'ı library/<category>/ altına koyar ve veritabanına yazar.
+    """Metinden ses üretir, library/<category>/<category>_<name>_<NNNN>.wav olarak kaydeder.
 
     prompt: İngilizce, somut tarif (ör. "tight metallic ride cymbal, dry, one shot").
-    category: rules/tags.json içindeki kategorilerden biri (kick, ride, hat, fx ...).
-    tags: serbest etiketler (ör. ["metallic", "dry", "schranz"]).
-    duration_seconds: 0.5-30. Boş bırakılırsa model karar verir. ElevenLabs'te süre
-        belirtmek saniye başına kredi harcar.
-    loop: kesintisiz döngü olarak üret.
+    category: rules/tags.json kategorilerinden biri (kick, ride, hat, fx ...). Klasörü belirler.
+    name: dosya adı için 1-3 kelimelik kısa tanım (ör. "tight metallic"). Prompt'tan türetilmez.
+    tip: zorunlu, "oneshot" ya da "loop". "loop" ise kesintisiz döngü olarak üretilir.
+    vibes: serbest karakter etiketleri (ör. ["metallic", "dry"]). Sözlükte olmayan kabul edilir,
+        uyarı döner.
+    bpm: sadece tip="loop" iken.
+    duration_seconds: 0.5-30. Boşsa model karar verir. ElevenLabs'te süre belirtmek saniye
+        başına kredi harcar.
     prompt_influence: 0-1, yüksek değer prompt'a daha sadık ve daha az varyasyonlu.
     generator: kullanılacak adaptör (şimdilik sadece "elevenlabs_sfx").
     """
     gen = GENERATORS.get(generator)
     if gen is None:
         return {"ok": False, "error": f"Bilinmeyen üretici: {generator}. Var olanlar: {list(GENERATORS)}"}
-    req = GenerationRequest(prompt=prompt, duration_seconds=duration_seconds, loop=loop,
-                            prompt_influence=prompt_influence)
     try:
+        # Önce kurallar: kredi harcamadan hataları yakala.
+        check = library.check_tags(category, tip, vibes, bpm)
+        library.short_name(name)
+        req = GenerationRequest(prompt=prompt, duration_seconds=duration_seconds,
+                                loop=check.tip == "loop", prompt_influence=prompt_influence)
         result = gen.generate(req)
-        saved = library.save(result, prompt=prompt, adapter=gen.name, category=category,
-                             tags=(tags or []) + (["loopable"] if loop else []))
+        saved = library.save(result, prompt=prompt, adapter=gen.name, name=name, check=check,
+                             analyzer=ANALYZER)
     except (GenerationError, ValueError) as e:
         return {"ok": False, "error": str(e)}
     return {
         "ok": True,
         "id": saved.id,
+        "file": saved.path.name,
         "path": str(saved.path),
         "category": saved.category,
         "tags": saved.tags,
         "duration_s": round(saved.duration_s, 2) if saved.duration_s else None,
         "model": result.model,
+        "plan": result.plan,
+        "features": {k: round(v, 2) for k, v in saved.features.items()},
+        "warnings": saved.warnings,
     }
+
+
+@mcp.tool()
+def rate_sound(id: int, rating: int, note: str | None = None) -> dict:
+    """Sese 1-5 arası puan ver, istersen not ekle (not verilmezse eski not korunur)."""
+    try:
+        library.rate(id, rating, note)
+    except ValueError as e:
+        return {"ok": False, "error": str(e)}
+    return {"ok": True, "id": id, "rating": rating, "note": note}
+
+
+@mcp.tool()
+def analyze_sound(id: int | None = None, only_missing: bool = True) -> dict:
+    """Ses analizini (brightness, hardness, boominess ...) hesaplar ve kaydeder.
+
+    id: tek bir ses. Boşsa tüm kütüphane; only_missing=True iken sadece puanı olmayanlar.
+    Analiz yöntemi değişince only_missing=False ile hepsi yeniden hesaplanır.
+    """
+    if ANALYZER is None:
+        return {"ok": False, "error": "Analiz kapalı."}
+    ids = [id] if id is not None else library.ids_for_analysis(only_missing)
+    done, errors = {}, {}
+    for sid in ids:
+        try:
+            done[sid] = {k: round(v, 2) for k, v in library.analyze(sid, ANALYZER).items()}
+        except Exception as e:
+            errors[sid] = str(e)
+    return {"ok": not errors, "analyzed": done, "errors": errors}
 
 
 @mcp.tool()
@@ -90,17 +134,28 @@ def search_library(
     text: str | None = None,
     tags: list[str] | None = None,
     category: str | None = None,
+    tip: str | None = None,
+    min_rating: int | None = None,
+    sort_by: str = "created",
+    descending: bool = True,
     limit: int = 20,
 ) -> list[dict]:
-    """Kütüphanede ara. text prompt içinde geçer, tags hepsi eşleşmeli. Boş çağrı = son sesler."""
-    return library.search(text=text, tags=tags, category=category, limit=limit)
+    """Kütüphanede ara. Boş çağrı = son sesler.
+
+    text: prompt, kısa ad ve notlarda geçer. tags: hepsi eşleşmeli.
+    sort_by: "created", "rating", "duration" ya da bir analiz puanı (ör. "brightness",
+        "hardness", "warmth"). descending=True en yüksekten başlar.
+    Örnek, en parlak ride'lar: category="ride", sort_by="brightness".
+    """
+    return library.search(text=text, tags=tags, category=category, tip=tip, min_rating=min_rating,
+                          sort_by=sort_by, descending=descending, limit=limit)
 
 
 @mcp.tool()
 def list_tag_rules() -> dict:
-    """Geçerli kategorileri ve önerilen tag'leri döndürür (rules/tags.json)."""
+    """Kategorileri, tip değerlerini, önerilen vibe tag'lerini ve bpm kuralını döndürür."""
     rules = library.load_rules()
-    return {"categories": rules["categories"], "suggested_tags": rules["suggested_tags"]}
+    return {k: v for k, v in rules.items() if not k.startswith("_")}
 
 
 def main() -> None:

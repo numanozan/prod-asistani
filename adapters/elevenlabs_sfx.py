@@ -31,9 +31,16 @@ class ElevenLabsSFX:
                               or DEFAULT_OUTPUT_FORMAT)
         self.timeout = timeout
 
+    @property
+    def plan(self) -> str:
+        """Hesap planı .env'deki ELEVENLABS_PLAN'dan okunur (free / paid)."""
+        return os.environ.get("ELEVENLABS_PLAN", "").strip().lower()
+
     def generate(self, request: GenerationRequest) -> GenerationResult:
         if not self.api_key:
             raise GenerationError("ELEVENLABS_API_KEY yok. Proje klasöründeki .env dosyasına ekle.")
+        if self.plan not in ("free", "paid"):
+            raise GenerationError("ELEVENLABS_PLAN .env'de 'free' ya da 'paid' olmalı.")
         if not self.output_format.startswith("wav_"):
             raise GenerationError(f"Kütüphane WAV bekliyor, format: {self.output_format}")
 
@@ -71,4 +78,5 @@ class ElevenLabsSFX:
             model=self.model,
             license=LICENSE,
             params={**body, "output_format": self.output_format},
+            plan=self.plan,
         )

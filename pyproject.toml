@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "Kişisel müzik prodüksiyon asistanı - MCP hub"
 requires-python = ">=3.12"
 dependencies = [
+    "librosa>=1.0.1",
     "mcp[cli]>=2.3.0",
 ]
 

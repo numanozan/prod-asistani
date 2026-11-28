@@ -1,14 +1,16 @@
 {
-  "_not": "Kalıcı tag sözlüğü. category, library/ altındaki klasörü belirler. Yeni kategori gerekirse buraya ekle.",
+  "_not": "Kalıcı tag sözlüğü. category -> library/ altındaki klasör. tip zorunlu (tek değer). vibe serbest: sözlükte olmayan tag kabul edilir ama uyarı döner. bpm sadece tip=loop iken.",
   "categories": [
     "kick", "rumble", "clap", "snare", "hat", "ride", "crash", "perc",
     "loop", "stab", "synth", "bass", "vox", "fx", "riser", "downlifter",
     "impact", "atmos", "noise", "misc"
   ],
-  "suggested_tags": [
+  "tip": ["oneshot", "loop"],
+  "vibe": [
     "distorted", "saturated", "metallic", "industrial", "dry", "wet", "reverb",
     "short", "long", "tight", "open", "closed", "bright", "dark", "lofi",
-    "punchy", "aggressive", "acid", "schranz", "hardtechno", "oneshot", "loopable",
-    "136bpm", "140bpm", "145bpm", "150bpm", "155bpm", "160bpm"
-  ]
+    "punchy", "aggressive", "acid", "schranz", "hardtechno", "noise", "swell",
+    "diffuse", "notransient", "airy", "rolling", "hypnotic", "raw"
+  ],
+  "bpm": {"min": 60, "max": 250, "suggested": [136, 140, 145, 150, 155, 160]}
 }
