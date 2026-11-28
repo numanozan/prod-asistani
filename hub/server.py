@@ -6,6 +6,7 @@ import os
 from datetime import datetime
 
 from mcp.server.mcpserver import MCPServer
+from pydantic import ConfigDict
 
 from adapters.base import GenerationError, GenerationRequest, SoundGenerator
 from adapters.elevenlabs_sfx import ElevenLabsSFX
@@ -52,6 +53,7 @@ def generate_sound(
     name: str,
     tip: str,
     vibes: list[str] | None = None,
+    tags: list[str] | None = None,
     bpm: int | None = None,
     duration_seconds: float | None = None,
     prompt_influence: float | None = None,
@@ -65,6 +67,7 @@ def generate_sound(
     tip: zorunlu, "oneshot" ya da "loop". "loop" ise kesintisiz döngü olarak üretilir.
     vibes: serbest karakter etiketleri (ör. ["metallic", "dry"]). Sözlükte olmayan kabul edilir,
         uyarı döner.
+    tags: vibes ile aynı; ikisi birlikte verilirse birleştirilir.
     bpm: sadece tip="loop" iken.
     duration_seconds: 0.5-30. Boşsa model karar verir. ElevenLabs'te süre belirtmek saniye
         başına kredi harcar.
@@ -76,7 +79,7 @@ def generate_sound(
         return {"ok": False, "error": f"Bilinmeyen üretici: {generator}. Var olanlar: {list(GENERATORS)}"}
     try:
         # Önce kurallar: kredi harcamadan hataları yakala.
-        check = library.check_tags(category, tip, vibes, bpm)
+        check = library.check_tags(category, tip, (vibes or []) + (tags or []), bpm)
         library.short_name(name)
         req = GenerationRequest(prompt=prompt, duration_seconds=duration_seconds,
                                 loop=check.tip == "loop", prompt_influence=prompt_influence)
@@ -93,6 +96,8 @@ def generate_sound(
         "category": saved.category,
         "tags": saved.tags,
         "duration_s": round(saved.duration_s, 2) if saved.duration_s else None,
+        "original_duration_s": (round(saved.original_duration_s, 2)
+                                if saved.original_duration_s else None),
         "model": result.model,
         "plan": result.plan,
         "features": {k: round(v, 2) for k, v in saved.features.items()},
@@ -156,6 +161,25 @@ def list_tag_rules() -> dict:
     """Kategorileri, tip değerlerini, önerilen vibe tag'lerini ve bpm kuralını döndürür."""
     rules = library.load_rules()
     return {k: v for k, v in rules.items() if not k.startswith("_")}
+
+
+def _forbid_unknown_args(server: MCPServer) -> None:
+    """Tanınmayan parametreyi sessizce silmek yerine hata döndür.
+
+    mcp kütüphanesi argümanları pydantic ile doğrular ve varsayılan olarak bilinmeyen alanları
+    atar (generate_sound'a "tags" verilip kaybolması böyle oldu). Her tool'un argüman modelini
+    extra="forbid" ile değiştiriyoruz. Not: _tool_manager özel bir alan; mcp güncellenince kontrol et.
+    """
+    for tool in server._tool_manager.list_tools():
+        base = tool.fn_metadata.arg_model
+        tool.fn_metadata.arg_model = type(base.__name__, (base,), {
+            "__module__": base.__module__,
+            "model_config": ConfigDict(**base.model_config, extra="forbid"),
+        })
+        tool.parameters["additionalProperties"] = False
+
+
+_forbid_unknown_args(mcp)
 
 
 def main() -> None:

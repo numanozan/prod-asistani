@@ -33,11 +33,13 @@ Türkçe konuş, kısa ve net ol.
 | Tool             | Ne yapar                                                                         |
 |------------------|----------------------------------------------------------------------------------|
 | `ping`           | Hub ayakta mı                                                                    |
-| `generate_sound` | Prompt'tan ses üretir, kaydeder, analiz eder. Zorunlu: `prompt`, `category`, `name`, `tip` |
-| `rate_sound`     | Sese 1-5 puan ve not                                                              |
+| `generate_sound` | Prompt'tan ses üretir, sondaki sessizliği kırpar, kaydeder, analiz eder. Zorunlu: `prompt`, `category`, `name`, `tip`. Etiketler `vibes` ya da `tags` ile |
+| `rate_sound`     | Sese 1-5 puan ve not (puan tanımı aşağıda)                                        |
 | `analyze_sound`  | Analizi hesaplar; boş çağrı = puanı olmayanlar, `only_missing=False` = hepsi       |
 | `search_library` | Metin / tag / kategori / tip / min puan ile arama; `sort_by` = created, rating, duration ya da analiz puanı |
 | `list_tag_rules` | `rules/tags.json` içeriği                                                        |
+
+Tanınmayan parametre sessizce yok sayılmaz, hata döner (`server._forbid_unknown_args`).
 
 ## Kurallar
 
@@ -53,12 +55,26 @@ Türkçe konuş, kısa ve net ol.
 - `bpm`: sadece `tip=loop` iken.
 - Kurallar üretimden önce kontrol edilir; hata varsa kredi harcanmaz.
 
+**Puan (`rating`, 1-5):** sesin teknik kalitesi ve kullanılabilirliği; bağlamdan bağımsızdır
+(temiz mi, artefakt var mı, kesik mi, tarif edilen sese benziyor mu). "Nerede işe yarar"
+(ör. "breakdown'da iyi, drop'ta zayıf") puana değil `notes`'a yazılır.
+
+**Sondaki sessizlik:** kayıt sırasında `hub/audio.py` sondaki sessizliği/taban gürültüsünü
+30 ms fade ile kırpar; üreticiden gelen süre `original_duration_s`'te kalır. Aniden kesilen seslere
+dokunulmaz. Mevcut dosyalar geriye dönük kırpılmaz.
+
 **Plan / lisans:** `.env`'deki `ELEVENLABS_PLAN` (`free` / `paid`) her üretimde `sounds.plan`'a yazılır.
 Free planda üretilenlerin ticari kullanımı kısıtlı olabilir; yayınlanacak track'te kullanmadan önce bak.
 
-**Analiz** (`hub/analysis.py`, librosa): 0-100 puanlar `brightness`, `hardness`, `boominess`,
-`sharpness`, `noisiness`; ham ölçüler `centroid_hz`, `attack_ms`, `decay_s`, `loudness_db`, `peak_db`,
-4 sn üstü seslerde `tempo`. Algısal model değildir, kategori içinde sıralama içindir.
+**Analiz** (`hub/analysis.py`, librosa; ayrıntılı tanımlar dosyanın başında):
+- 0-100: `brightness`, `hardness`, `boominess`, `sharpness`, `noisiness`, `tonality`,
+  `inharmonicity`, `metallic` (oransız, uzun çınlayan tonal tepeler; zil ~98, harmonik stab ~8).
+- Seviye/süre: `loudness_db` (aktif bölümde tepenin 20 dB yakını; sessizlik ve kuyruk hariç), `loudness_max_db` (en yüksek 100 ms; perkusif
+  seslerde algıya daha yakın), `peak_db`, `active_duration_s`.
+- Bitiş: `end_level_db` (son 50 ms, tepeye göre), `ends_abruptly` (1 = zirveye yakın kesiliyor);
+  `decay_s` sadece gerçekten sönen seslerde. `ring_s` tonal kısım varsa. `tempo` 4 sn üstü seslerde.
+- Algısal model değildir, kategori içinde sıralama içindir. Kulakla çelişen sonuç = analiz hatası;
+  `hub/analysis.py`'yi düzelt, sesi değil.
 `sound_features` tablosunda `source` ile hangi sürümle hesaplandığı tutulur. Yöntem değişirse
 `SOURCE_VERSION`'ı artır ve `analyze_sound(only_missing=False)` çalıştır.
 

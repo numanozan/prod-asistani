@@ -19,6 +19,7 @@ from io import BytesIO
 from pathlib import Path
 
 from adapters.base import GenerationResult
+from hub import audio
 
 ROOT = Path(__file__).resolve().parent.parent
 LIBRARY_DIR = ROOT / "library"
@@ -75,6 +76,11 @@ MIGRATIONS: list[str] = [
         PRIMARY KEY (sound_id, feature)
     );
     CREATE INDEX IF NOT EXISTS idx_sound_features ON sound_features(feature, value);
+    """,
+    # 3: sondaki sessizlik kırpılınca üreticiden gelen orijinal süre
+    """
+    ALTER TABLE sounds ADD COLUMN original_duration_s REAL;
+    UPDATE sounds SET original_duration_s = duration_s;
     """,
 ]
 
@@ -193,6 +199,7 @@ class SavedSound:
     category: str
     tags: list[str]
     duration_s: float | None
+    original_duration_s: float | None = None
     features: dict[str, float] = field(default_factory=dict)
     warnings: list[str] = field(default_factory=list)
 
@@ -202,7 +209,8 @@ def save(result: GenerationResult, *, prompt: str, adapter: str, name: str, chec
     name = short_name(name)
     if result.plan is not None and result.plan not in PLANS:
         raise ValueError(f"Geçersiz plan '{result.plan}', olmalı: {PLANS}")
-    duration, sr, ch = _wav_info(result.audio)
+    trim = audio.trim_tail(result.audio)  # Ableton'da dosya ses bitince bitsin
+    duration, sr, ch = _wav_info(trim.audio)
     folder = LIBRARY_DIR / check.category
     folder.mkdir(parents=True, exist_ok=True)
 
@@ -214,19 +222,22 @@ def save(result: GenerationResult, *, prompt: str, adapter: str, name: str, chec
             raise ValueError(f"Dosya zaten var: {path}")
         cur = con.execute(
             """INSERT INTO sounds (file, category, prompt, adapter, model, license, plan, tip, bpm,
-                   name, seq, duration_s, sample_rate, channels, params, created_at)
-               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                   name, seq, duration_s, original_duration_s, sample_rate, channels, params,
+                   created_at)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
             (path.relative_to(LIBRARY_DIR).as_posix(), check.category, prompt, adapter,
              result.model, result.license, result.plan, check.tip, check.bpm, name, seq,
-             duration, sr, ch, json.dumps(result.params, ensure_ascii=False),
+             duration, trim.original_duration_s, sr, ch,
+             json.dumps(result.params, ensure_ascii=False),
              datetime.now().isoformat(timespec="seconds")),
         )
         sound_id = cur.lastrowid
         con.executemany("INSERT INTO sound_tags (sound_id, tag) VALUES (?, ?)",
                         [(sound_id, t) for t in check.tags])
-        path.write_bytes(result.audio)  # hata olursa satırlar geri alınır
+        path.write_bytes(trim.audio)  # hata olursa satırlar geri alınır
 
-    saved = SavedSound(sound_id, path, check.category, check.tags, duration, warnings=list(check.warnings))
+    saved = SavedSound(sound_id, path, check.category, check.tags, duration,
+                       original_duration_s=trim.original_duration_s, warnings=list(check.warnings))
     if analyzer is not None:
         try:
             saved.features = analyze(sound_id, analyzer)
@@ -243,6 +254,8 @@ def analyze(sound_id: int, analyzer: Analyzer) -> dict[str, float]:
         raise ValueError(f"Ses bulunamadı: id={sound_id}")
     scores, source = analyzer(LIBRARY_DIR / row["file"])
     with connect() as con:
+        # Eski analizden kalan, artık hesaplanmayan değerler (ör. decay_s) kalmasın.
+        con.execute("DELETE FROM sound_features WHERE sound_id = ?", (sound_id,))
         con.executemany(
             "INSERT OR REPLACE INTO sound_features (sound_id, feature, value, source) VALUES (?,?,?,?)",
             [(sound_id, k, float(v), source) for k, v in scores.items()],
@@ -364,6 +377,8 @@ def search(text: str | None = None, tags: list[str] | None = None, category: str
             "model": r["model"],
             "plan": r["plan"],
             "duration_s": round(r["duration_s"], 2) if r["duration_s"] else None,
+            "original_duration_s": (round(r["original_duration_s"], 2)
+                                    if r["original_duration_s"] else None),
             "created_at": r["created_at"],
         }
         for r in rows
