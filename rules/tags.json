@@ -1,0 +1,14 @@
+{
+  "_not": "Kalıcı tag sözlüğü. category, library/ altındaki klasörü belirler. Yeni kategori gerekirse buraya ekle.",
+  "categories": [
+    "kick", "rumble", "clap", "snare", "hat", "ride", "crash", "perc",
+    "loop", "stab", "synth", "bass", "vox", "fx", "riser", "downlifter",
+    "impact", "atmos", "noise", "misc"
+  ],
+  "suggested_tags": [
+    "distorted", "saturated", "metallic", "industrial", "dry", "wet", "reverb",
+    "short", "long", "tight", "open", "closed", "bright", "dark", "lofi",
+    "punchy", "aggressive", "acid", "schranz", "hardtechno", "oneshot", "loopable",
+    "136bpm", "140bpm", "145bpm", "150bpm", "155bpm", "160bpm"
+  ]
+}
