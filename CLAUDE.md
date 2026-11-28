@@ -63,6 +63,14 @@ Tanınmayan parametre sessizce yok sayılmaz, hata döner (`server._forbid_unkno
 30 ms fade ile kırpar; üreticiden gelen süre `original_duration_s`'te kalır. Aniden kesilen seslere
 dokunulmaz. Mevcut dosyalar geriye dönük kırpılmaz.
 
+**ElevenLabs SFX ne işe yarar** (2026-11-28 kulak testleri):
+- İyi: gerçek dünya efektleri (kapı, testere, siren, kahkaha, makine, ortam sesi).
+- Kötü: müzikal elemanlar (kick, ride, synth lead). Bunlar için başka kaynak/adaptör düşün.
+- Prompt: sahne anlat (eylem, mekân, malzeme, mesafe), ör. "heavy steel door slammed shut in an
+  empty concrete hangar, distant". En iyi sonuç bu.
+- Tutmayan: zamansal yapı (yükselip sönme, sıralı olaylar) ve nota/perde. Zarfı ve perdeyi
+  Ableton'da kendin şekillendir.
+
 **Plan / lisans:** `.env`'deki `ELEVENLABS_PLAN` (`free` / `paid`) her üretimde `sounds.plan`'a yazılır.
 Free planda üretilenlerin ticari kullanımı kısıtlı olabilir; yayınlanacak track'te kullanmadan önce bak.
 
