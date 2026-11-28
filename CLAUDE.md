@@ -1,5 +1,8 @@
 # Prod Asistanı
 
+> Yeni bir oturuma başlarken önce docs/VIZYON.md'yi oku; vizyon, ilkeler, kararlar ve durum orada.
+> Önemli bir karar ya da değişiklikten sonra VIZYON.md'deki Kararlar, Dersler ve Durum bölümlerini güncelle.
+
 Numan'ın kişisel müzik prodüksiyon asistanı. Windows, Ableton Live 12 Suite, hard techno / schranz.
 Türkçe konuş, kısa ve net ol.
 
@@ -25,6 +28,7 @@ Türkçe konuş, kısa ve net ol.
 | `hub/analysis.py`    | librosa ile ses analizi                                  | evet   |
 | `adapters/`          | Üretici adaptörleri (`base.py` ortak arayüz)             | evet   |
 | `rules/tags.json`    | Kategori, tip, vibe ve bpm kuralları                     | evet   |
+| `docs/`              | `VIZYON.md` (vizyon, kararlar, durum), `ARASTIRMA.md` (araç taraması) | evet   |
 | `library/`           | Üretilen WAV'lar (Ableton Places)                        | hayır  |
 | `db/library.sqlite`  | Veritabanı                                               | hayır  |
 
