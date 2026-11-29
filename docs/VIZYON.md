@@ -1,7 +1,7 @@
 # Prod Asistanı — Vizyon, kararlar ve durum
 
 Bu dosya projenin hafızası. Yeni bir sohbete ya da Claude Code oturumuna başlarken önce bunu oku.
-Son güncelleme: 28 Kasım 2026.
+Son güncelleme: 29 Kasım 2026.
 
 ## Nereden çıktı
 
@@ -40,9 +40,11 @@ PC:      Claude Desktop (sohbet + MCP)                 |
             |                    \                     |
          Prod Asistanı hub  <-----+---- (ses üretimi) -+
          (Python MCP server)       \
-            |                       Köprü MCP (ileride Producer Pal)
-         Kütüphane (WAV + SQLite)          |
-            |                         Ableton Live
+            |      \                Producer Pal MCP (sohbetten, ham veri)
+            |       +-- REST :3350, sadece okuma --+     |
+         Kütüphane (WAV + SQLite)                  Ableton Live 12.4
+         snapshots/ (set JSON'ları)                (Producer Pal cihazı)
+            |
          Ableton Places
 ```
 
@@ -52,7 +54,8 @@ PC:      Claude Desktop (sohbet + MCP)                 |
 
 ## Hub ne yapıyor
 
-Tool'lar: `ping`, `generate_sound`, `search_library`, `list_tag_rules`, `rate_sound`, `analyze_sound`.
+Tool'lar: `ping`, `generate_sound`, `search_library`, `list_tag_rules`, `rate_sound`, `analyze_sound`,
+`project_snapshot`, `project_diff`.
 
 - Üretim: ElevenLabs Sound Effects (model `eleven_text_to_sound_v3`). Süre 0.5–30 sn, `prompt_influence` 0–1.
 - Kayıt: sondaki sessizlik 30 ms fade ile kırpılır, dosya `<kategori>_<ad>_<NNNN>.wav` olarak `library/<kategori>/` altına gider.
@@ -60,6 +63,9 @@ Tool'lar: `ping`, `generate_sound`, `search_library`, `list_tag_rules`, `rate_so
 - Analiz (librosa): brightness, hardness, boominess, sharpness, noisiness, attack, decay, loudness (aktif kısım), ends_abruptly, metallic. AudioCommons timbral_models numpy 2 ile çalışmadığı için librosa kullanıldı.
 - Tag kuralları: `tip` (oneshot/loop) zorunlu, `bpm` sadece loop'ta, sözlükte olmayan vibe tag'i uyarıyla kabul edilir. Bilinmeyen parametre hata verir.
 - Puan (1–5): teknik kalite ve kullanılabilirlik, bağlamdan bağımsız. "Nerede işe yarar" bilgisi nota yazılır.
+- Snapshot: açık Live set'i Producer Pal REST'ten okur (sadece okuma), tam JSON'u `snapshots/<set>/` altına yazar,
+  sohbete kompakt rapor verir: grup ağacı, cihaz zincirleri (rack içleri dahil), önemli parametreler, otomasyon
+  işaretleri, sidechain (kick ducking / özel), muted track sınıfları. `project_diff` son iki snapshot'ı karşılaştırır.
 
 ## Kararlar (tarihli)
 
@@ -67,6 +73,12 @@ Tool'lar: `ping`, `generate_sound`, `search_library`, `list_tag_rules`, `rate_so
 - 2026-11-28: İlk öncelik üretim + tag'li kütüphane. Benzerlik araması düşük öncelik (Ableton'ın kendi Similarity Search'ü yetersiz bulundu; eldeki sample'lar zaten vasat, sorun arama değil malzeme).
 - 2026-11-28: Tag sınıflandırması için otomatik ölçüm (AudioCommons fikri, librosa ile).
 - 2026-11-28: ElevenLabs = efekt ve ham malzeme kaynağı. Müzikal elemanlar için başka üretici aranacak.
+- 2026-11-29: Köprü olarak **Producer Pal 2.6.0** seçildi ve kuruldu (Live 12.4.16, Claude Desktop extension).
+- 2026-11-29: Hub, Producer Pal'a MCP üzerinden değil REST (`localhost:3350`) üzerinden bağlanır; filtrelemeyi kod
+  yapar, sohbete sadece sonuç gider. Köprü sadece okur (whitelist: read-live-set, read-track, read-device).
+- 2026-11-29: `project_snapshot` + `project_diff` eklendi. Tam veri diske, kompakt rapor sohbete.
+- 2026-11-29: **Ghost Kick kuralı:** `GHOST KICK` muted bir kontrol kanalıdır. Kick'e bağlanacak her sidechain buradan
+  Post FX ile gelir. Rapor bunları "kick ducking" başlığında tek satırda toplar; diğer kaynaklar "özel sidechain".
 
 ## Dersler
 
@@ -75,18 +87,32 @@ Tool'lar: `ping`, `generate_sound`, `search_library`, `list_tag_rules`, `rate_so
 - En iyi prompt bir sahne anlatır: ne, nerede (mekân), nasıl (malzeme, mesafe, hareket). Zamansal yapı (yükselip sönme, sıralı olaylar) ve tam nota tutmuyor. Swell'ler hep zirvede kesiliyor.
 - Kredi sorun değil: 3.7 sn'lik üç ses 17 kredi yedi (free plan 10.000/ay).
 - Free planda üretilenler ticari kullanılamaz (atıf zorunlu). Yayınlanacak parçalar için ücretli planda üretilmeli; ücretli dönemde üretilenin hakları plan düşürülse de kalır.
+- **Producer Pal MCP'si sohbet için pahalı:** tek EQ Eight ~80 parametre döküyor (çoğu kapalı bant),
+  `ppal-connect` her çağrıda uzun bir kılavuz döküyor. 50 track'lik Zug'un ham verisi ~1.4 milyon karakter;
+  kompakt rapor ~35 bin (key), ~8 bin (sadece zincirler). Hub REST'ten okuyunca bu maliyet sohbete girmiyor.
+- Producer Pal parametre için default değer vermiyor (Live API'deki `default_value`'yu açmıyor). Sadece
+  `state: inactive` filtrelenebiliyor; default tablosu kurmak cihaz eklemeyi gerektirir, yapılmadı.
+- Parametre okuma yavaş: cihaz başına ~0.35 sn (Zug 283 cihaz, ~2 dk). Paralel istek hızlandırmıyor.
+- Device On otomasyonlu cihazların açık/kapalı hali playhead'e göre değişir: "kaç cihaz kapalı" sayısı okuma
+  anına bağlı (Zug: elle 21 kapalı/14 otomasyonlu, snapshot'ta 20/13; otomasyonsuz kapalı 7 her ikisinde aynı).
+- Elle okumada rack içleri gözden kaçıyor: KICK ROLL'un Instrument Rack'inde biri GHOST KICK'e, biri VOKAL'e
+  bağlı iki compressor var.
 - Ölçüm kulakla çoğunlukla örtüştü (boğuk kick, koyu hat, vuruşlu/vuruşsuz attack). Yanıldığı yerler düzeltildi; daha fazla ölçüm mühendisliğine girilmeyecek.
 
-## Durum (28 Kasım 2026)
+## Durum (29 Kasım 2026)
 
 - Çalışıyor: hub, ElevenLabs adaptörü (free plan), kütüphane (20 ses, puanlı), Ableton Places.
+- Çalışıyor: Producer Pal köprüsü (sadece okuma), `project_snapshot`, `project_diff` (Zug üzerinde doğrulandı,
+  `scripts/test_snapshot.py` ile; Claude Desktop'ta henüz denenmedi).
 - Track Tool: ayrı bir tarayıcı aracı (.als okuma, WAV analizi, nota bulma), hub'a bağlı değil. Uzun vadede işlevleri hub'a taşınabilir; köprü aşamasında karar verilecek.
 
 ## Sıradaki adımlar
 
 1. Drum üreticisi: DD-Shooter ve Sonura Flow'u Ableton'da elle dene; iyi olanı hub'a bağlamanın yolunu düşün. Sonra Stable Audio 3.0 Small SFX (local).
 2. ElevenLabs Audio Isolation adaptörü: film/YouTube'dan alınan vokal sample'ları arka plandan temizlemek (imzayla doğrudan ilgili).
-3. İleride: Eleven Music küçük testi, Voice Changer, Producer Pal köprüsü (Live 12.3+), çakışma analizi (FreqFriction), CLAP araması, Extensions SDK (Live 13).
+3. Snapshot'ı kullanarak: mix kontrol listeleri (ör. kick ducking'e bağlı olmayan bas/pad), Track Tool işlevlerini
+   hub'a taşıma kararı.
+4. İleride: Eleven Music küçük testi, Voice Changer, çakışma analizi (FreqFriction), CLAP araması, Extensions SDK (Live 13).
 
 ## Nasıl devam edilir
 

@@ -5,4 +5,5 @@ Değiştirilebilir adaptörler. Her biri hub'a aynı arayüzle bağlanır; biri 
 Planlanan:
 - `elevenlabs_sfx` - ElevenLabs Sound Effects API (ilk)
 - `stable_audio_small` - local Stable Audio 3.0 Small SFX
-- Ableton köprüsü - ileride Producer Pal
+- `producer_pal` - Ableton köprüsü (Producer Pal 2.6 REST API, sadece okuma). Normalize proje
+  modeli üretir; köprü değişirse sadece bu dosya değişir, `hub/snapshot.py` aynı kalır.

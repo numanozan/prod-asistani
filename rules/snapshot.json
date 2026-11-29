@@ -1,0 +1,72 @@
+{
+  "_not": "project_snapshot / project_diff kuralları. Kalıcı; köprü (Producer Pal) değişse de geçerli.",
+
+  "kick_ducking_sources": ["GHOST KICK"],
+  "_kick_ducking_not": "Muted kontrol kanalı. Kick'e bağlanacak her sidechain buradan Post FX ile gelir. Bu kaynağa bağlı compressor'lar raporda 'kick ducking' başlığında tek satırda listelenir; diğer kaynaklar 'özel sidechain'.",
+
+  "meter_devices": ["Spectrum", "Tuner", "Youlean Loudness Meter 2", "Youlean Loudness Meter", "Oscilloscope"],
+  "_meter_not": "Ölçüm cihazları: raporda sadece adı yazılır.",
+
+  "native_devices": [
+    "Amp", "Arpeggiator", "Audio Effect Rack", "Auto Filter", "Auto Pan", "Auto Pan-Tremolo",
+    "Auto Shift", "Beat Repeat", "Bass", "CC Control", "Channel EQ", "Chord", "Chorus-Ensemble",
+    "Collision", "Compressor", "Corpus", "Delay", "Drift", "Drum Buss", "Drum Rack", "Drum Sampler",
+    "Dynamic Tube", "Echo", "Electric", "EQ Eight", "EQ Three", "Erosion", "External Audio Effect",
+    "External Instrument", "Filter Delay", "Free Clip", "Free Clip 2", "Gate", "Glue Compressor",
+    "Grain Delay", "Hybrid Reverb", "Impulse", "Instrument Rack", "Limiter", "Looper",
+    "MIDI Effect Rack", "Meld", "Multiband Dynamics", "Note Echo", "Note Length", "Obliterate",
+    "Operator", "Overdrive", "Pedal", "Phaser-Flanger", "Pitch", "Random", "Redux", "Resonators",
+    "Reverb", "Roar", "Sampler", "Saturator", "Scale", "Shifter", "Simpler", "Spectral Blur",
+    "Spectral Resonator", "Spectral Time", "Spectrum", "Splice Bridge", "Tension", "Tuner",
+    "Utility", "Velocity", "Vinyl Distortion", "Vocoder", "Wavetable", "Align Delay",
+    "Max Audio Effect", "Max Instrument", "Max MIDI Effect", "T-De-Esser 2", "Expression Control",
+    "Envelope Follower", "LFO", "Shaper", "Granulator III", "Bouncy Notes", "Stages"
+  ],
+  "_native_not": "Bu listede olmayan cihaz VST/AU sayılır: iç parametreleri okunamıyor, sadece adı yazılır. 'Max ...' sınıfları Max for Live cihazlarıdır, parametreleri okunur. Yeni bir Ableton cihazı VST diye görünürse buraya ekle.",
+
+  "device_short": {
+    "Compressor": "Comp", "Glue Compressor": "Glue", "EQ Eight": "EQ8", "Auto Filter": "AFilt",
+    "Auto Pan-Tremolo": "AutoPan", "Saturator": "Sat", "Free Clip 2": "FreeClip",
+    "Multiband Dynamics": "MBD", "Chorus-Ensemble": "Chorus", "Drum Buss": "DrumBuss",
+    "Audio Effect Rack": "FX Rack", "Instrument Rack": "Inst Rack", "Utility": "Util"
+  },
+
+  "param_short": {
+    "Threshold": "Thr", "Attack": "Atk", "Release": "Rel", "Dry/Wet": "Wet", "Frequency": "Freq",
+    "Resonance": "Res", "Output": "Out", "Output Gain": "Out", "Input Gain": "In", "Makeup": "Makeup",
+    "Expansion Ratio": "ExpRatio", "Auto Release On/Off": "AutoRel", "Model": "", "Env Mode": "Env",
+    "Feedback": "Fb", "Drive": "Drive", "Decay Time": "Decay", "Predelay": "PreDly",
+    "Room Size": "Size", "Stereo Image": "Width", "Transpose": "Tr", "Volume": "Vol",
+    "Filter Type": "Type", "Filter Freq": "FFreq", "Filter Res": "FRes", "LFO Amount": "LFO",
+    "Gain": "Gain", "Ceiling": "Ceil", "Lookahead": "LookAh", "LookAhead": "LookAh",
+    "Soft Clip": "SoftClip", "Width": "Width", "Mono": "Mono", "Bass Mono": "BassMono",
+    "Bass Mono Frequency": "BassMonoHz"
+  },
+
+  "key_params": {
+    "Compressor": ["Threshold", "Ratio", "Attack", "Release", "Auto Release On/Off", "Knee", "Model", "Makeup", "Output", "Dry/Wet"],
+    "Glue Compressor": ["Threshold", "Ratio", "Attack", "Release", "Range", "Makeup", "Output", "Dry/Wet", "Peak Clip In"],
+    "Gate": ["Threshold", "Attack", "Hold", "Release", "Return", "Floor", "FlipMode"],
+    "Limiter": ["Input Gain", "Ceiling", "Release", "Auto", "Mode", "Threshold", "Output"],
+    "Saturator": ["Drive", "Type", "Post Clip Mode", "Output", "Dry/Wet"],
+    "Free Clip 2": ["In Gain", "Ceiling", "Wave Type", "Oversampling Factor", "Out Gain"],
+    "Auto Filter": ["Filter Type", "Frequency", "Resonance", "Filter Slope", "Circuit", "Drive", "LFO Amount", "LFO Synced", "LFO 16th", "LFO Freq", "Env Amount", "Output", "Dry/Wet"],
+    "Simpler": ["Transpose", "Detune", "Volume", "S Start", "S Length", "S Loop On", "Ve Attack", "Ve Decay", "Ve Sustain", "Ve Release", "Fade Out", "Pe On", "Pe < Env", "Pe Decay", "F On", "Filter Type", "Filter Freq", "Filter Res", "Trigger Mode", "Glide Mode"],
+    "Reverb": ["Predelay", "Decay Time", "Room Size", "Diffusion", "Stereo Image", "Input Freq", "Freeze On", "Dry/Wet"],
+    "Delay": ["L Sync", "L 16th", "L Time", "R 16th", "R Time", "Link", "Ping Pong", "Feedback", "Filter On", "Filter Freq", "Freeze", "Dry/Wet"],
+    "Echo": ["L 16th", "L Time", "R 16th", "Feedback", "Reverb Level", "Dry Wet"],
+    "Roar": ["Drive", "Tone Amt", "Shaper 1 Type", "Shaper 1 Amt", "Shaper 2 Type", "Shaper 2 Amt", "Shaper 3 Type", "Shaper 3 Amt", "Feedback", "Comp Amt", "Output", "Dry/Wet"],
+    "Drum Buss": ["Compressor On", "Drive", "Drive Type", "Crunch", "Damping Freq", "Transients", "Boom Freq", "Boom Amt", "Boom Decay", "Trim", "Output", "Dry/Wet"],
+    "Obliterate": ["Obliterate", "Algorithm", "Frequency", "Resonance", "Input Level", "Output Level", "Mix"],
+    "Auto Pan-Tremolo": ["Mode", "LFO Amount", "LFO Wave", "LFO Mode", "LFO Synced", "LFO 16th", "LFO Freq", "LFO Phase", "Tremolo Morph"],
+    "Utility": ["Channel Mode", "Stereo Width", "Mono", "Bass Mono", "Bass Freq", "Balance", "Output", "Mute", "Left Inv", "Right Inv"],
+    "Redux": ["Sample Rate", "Bit Depth", "Jitter", "Dry/Wet"],
+    "Shifter": ["Mode", "Pitch Coarse", "Pitch Fine", "FShift Coarse", "RM Coarse", "Delay On", "Dry/Wet"],
+    "Chorus-Ensemble": ["Mode", "Rate", "Amount", "Feedback", "Width", "Dry/Wet"],
+    "T-De-Esser 2": ["Intensity", "Sharpness", "Frequency Range", "mix"]
+  },
+  "_key_not": "detail='key' (varsayılan) iken bu cihazlarda sadece bu parametreler yazılır; listede olmayan cihazlarda inactive olmayan her parametre. Otomasyonlu parametreler her zaman yazılır. Bu default tablosu DEĞİL, sadece hangi ayarların özete gireceğinin listesi; tam liste her zaman JSON'da.",
+
+  "drop_params": ["Device On", "S/C Listen"],
+  "_drop_not": "Raporda hiç yazılmayan parametreler (Device On cihaz durumu olarak ayrıca gösterilir)."
+}

@@ -26,11 +26,15 @@ Türkçe konuş, kısa ve net ol.
 | `hub/server.py`      | MCP tool'ları (`uv run prod-hub`)                        | evet   |
 | `hub/library.py`     | Kütüphane, SQLite şeması ve migration'lar, arama         | evet   |
 | `hub/analysis.py`    | librosa ile ses analizi                                  | evet   |
-| `adapters/`          | Üretici adaptörleri (`base.py` ortak arayüz)             | evet   |
+| `hub/snapshot.py`    | Live set snapshot: kompakt rapor, diff, kaydetme          | evet   |
+| `adapters/`          | Üretici adaptörleri (`base.py` ortak arayüz), `producer_pal.py` köprü (sadece okuma) | evet   |
 | `rules/tags.json`    | Kategori, tip, vibe ve bpm kuralları                     | evet   |
+| `rules/snapshot.json`| Snapshot kuralları: Ghost Kick, ölçüm cihazları, native cihaz listesi, kısaltmalar, key_params | evet |
+| `scripts/test_snapshot.py` | Snapshot/diff uçtan uca testi (hub'ı ayrı süreçte açar) | evet |
 | `docs/`              | `VIZYON.md` (vizyon, kararlar, durum), `ARASTIRMA.md` (araç taraması) | evet   |
 | `library/`           | Üretilen WAV'lar (Ableton Places)                        | hayır  |
 | `db/library.sqlite`  | Veritabanı                                               | hayır  |
+| `snapshots/<set>/`   | Live set snapshot'ları, tam JSON (`<YYYYMMDD-HHMMSS>.json`) | hayır  |
 
 ## MCP tool'ları
 
@@ -42,6 +46,8 @@ Türkçe konuş, kısa ve net ol.
 | `analyze_sound`  | Analizi hesaplar; boş çağrı = puanı olmayanlar, `only_missing=False` = hepsi       |
 | `search_library` | Metin / tag / kategori / tip / min puan ile arama; `sort_by` = created, rating, duration ya da analiz puanı |
 | `list_tag_rules` | `rules/tags.json` içeriği                                                        |
+| `project_snapshot` | Açık Live set'i Producer Pal REST'ten okur (sadece okuma), tam JSON'u `snapshots/`'a yazar, kompakt rapor döner. `detail` = key / full / chains. ~2 dk |
+| `project_diff`   | Bir set'in son iki snapshot'ını karşılaştırır, sadece değişenleri yazar             |
 
 Tanınmayan parametre sessizce yok sayılmaz, hata döner (`server._forbid_unknown_args`).
 
@@ -89,6 +95,20 @@ Free planda üretilenlerin ticari kullanımı kısıtlı olabilir; yayınlanacak
   `hub/analysis.py`'yi düzelt, sesi değil.
 `sound_features` tablosunda `source` ile hangi sürümle hesaplandığı tutulur. Yöntem değişirse
 `SOURCE_VERSION`'ı artır ve `analyze_sound(only_missing=False)` çalıştır.
+
+**Live set snapshot** (`project_snapshot`, `hub/snapshot.py`, `adapters/producer_pal.py`):
+- KESİN KURAL: köprü sadece okur. Adaptör yalnızca `ppal-read-live-set`, `ppal-read-track`,
+  `ppal-read-device` çağırabilir (`READ_TOOLS`); `ppal-select` de yasak (görünümü değiştirir).
+  Live'da cihaz/track/clip ekleme-silme, parametre yazma, set kaydetme yok.
+- REST: `POST http://localhost:3350/api/tools/<tool>`, gövde = argümanlar. Path'ler virgülle
+  birleştirilip toplu okunur. Parametre okuma cihaz başına ~0.35 sn, paralel istek hızlandırmaz.
+- Producer Pal default değer vermiyor: sadece `state: inactive` parametreler atılır.
+  `detail="key"` cihaz başına `key_params` listesini yazar (default tablosu değil); tam liste JSON'da.
+- Ghost Kick kuralı: `GHOST KICK` muted kontrol kanalıdır; kick'e bağlanan her sidechain buradan
+  Post FX ile gelir. Rapor bunları "kick ducking" satırında toplar, diğerleri "özel sidechain".
+- Muted track sınıfları: kontrol kanalı / muhtemelen Ctrl+D yedeği / kontrol et. Silme önerilmez.
+- Device On otomasyonlu cihazın açık/kapalı hali playhead'e bağlı; sayılar oynayabilir.
+- Diff track'leri ada göre eşler (Live ID'leri set yeniden açılınca değişir).
 
 **Veritabanı şeması:** `PRAGMA user_version` ile sürümlenir. Değişiklik = `library.MIGRATIONS`'a
 yeni adım; eski adımlar asla değiştirilmez.

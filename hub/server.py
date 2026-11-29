@@ -2,15 +2,18 @@
 
 from __future__ import annotations
 
+import json
 import os
 from datetime import datetime
 
-from mcp.server.mcpserver import MCPServer
+import anyio
+from mcp.server.mcpserver import Context, MCPServer
 from pydantic import ConfigDict
 
 from adapters.base import GenerationError, GenerationRequest, SoundGenerator
 from adapters.elevenlabs_sfx import ElevenLabsSFX
-from hub import analysis, library
+from adapters.producer_pal import BridgeError, ProducerPal, safe_set_name
+from hub import analysis, library, snapshot
 
 
 def _load_env() -> None:
@@ -33,6 +36,9 @@ GENERATORS: dict[str, SoundGenerator] = {
     "elevenlabs_sfx": ElevenLabsSFX(),
 }
 DEFAULT_GENERATOR = "elevenlabs_sfx"
+
+# Ableton köprüsü (sadece okuma). Değiştirilebilir adaptör.
+BRIDGE = ProducerPal()
 
 # Ses analizi (librosa, hub/analysis.py). None = analiz yok.
 ANALYZER: library.Analyzer | None = analysis.analyze_file
@@ -161,6 +167,56 @@ def list_tag_rules() -> dict:
     """Kategorileri, tip değerlerini, önerilen vibe tag'lerini ve bpm kuralını döndürür."""
     rules = library.load_rules()
     return {k: v for k, v in rules.items() if not k.startswith("_")}
+
+
+def take_snapshot(detail: str = "key", progress=None) -> tuple[str, str]:
+    """Snapshot al, diske yaz, (rapor, dosya yolu) döndür. Test script'i de bunu kullanır."""
+    if detail not in snapshot.DETAILS:
+        raise ValueError(f"detail şunlardan biri olmalı: {', '.join(snapshot.DETAILS)}")
+    snap = BRIDGE.snapshot(with_params=True, progress=progress)
+    proj = snap["project"]
+    path = snapshot.save(snap, safe_set_name(proj["name"]))
+    raw_chars = len(json.dumps(snap["raw"], ensure_ascii=False))
+    report = snapshot.compact_report(proj, saved_path=path, raw_chars=raw_chars, detail=detail,
+                                     calls=snap["raw"].get("calls"))
+    return report, str(path)
+
+
+@mcp.tool()
+async def project_snapshot(ctx: Context, detail: str = "key") -> str:
+    """Açık Live set'in tam ama sıkıştırılmış özeti (Producer Pal REST, SADECE OKUMA).
+
+    Tam veri snapshots/<set>/<zaman>.json'a yazılır; sohbete kompakt rapor döner: grup ağacı,
+    her track'te cihaz zinciri (rack içleri dahil), parametreler, sidechain (kick ducking /
+    özel), muted track sınıfları, kapalı/otomasyonlu cihazlar. ~280 cihazlık set ~2 dk sürer.
+    detail: "key" (varsayılan, cihaz başına önemli parametreler), "full" (inactive olmayan tüm
+        parametreler, çok uzun), "chains" (sadece zincirler).
+    """
+    def progress(done: int, total: int, label: str) -> None:
+        try:
+            anyio.from_thread.run(ctx.report_progress, done, total, label)
+        except Exception:
+            pass  # ilerleme bildirimi opsiyonel
+
+    try:
+        report, _ = await anyio.to_thread.run_sync(lambda: take_snapshot(detail, progress))
+    except (BridgeError, ValueError) as e:
+        return f"HATA: {e}"
+    return report
+
+
+@mcp.tool()
+def project_diff(set_name: str | None = None) -> str:
+    """Bir set'in son iki snapshot'ını karşılaştırır, sadece değişenleri raporlar.
+
+    Eklenen/silinen track ve cihaz, değişen parametre, mute, sidechain, mixer (vol/pan/send),
+    cihaz açık/kapalı. set_name boşsa en son snapshot alınan set. Live'a bağlanmaz, diskten okur.
+    """
+    try:
+        old, new = snapshot.latest_two(safe_set_name(set_name) if set_name else None)
+        return snapshot.diff_report(old, new)
+    except ValueError as e:
+        return f"HATA: {e}"
 
 
 def _forbid_unknown_args(server: MCPServer) -> None:
