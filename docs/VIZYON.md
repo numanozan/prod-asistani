@@ -4,7 +4,7 @@
 > çelişki olursa bu dosya kazanır.
 
 Bu dosya projenin hafızası. Yeni bir sohbete ya da Claude Code oturumuna başlarken önce bunu oku.
-Son güncelleme: 29 Kasım 2026.
+Son güncelleme: 30 Kasım 2026.
 
 ## Nereden çıktı
 
@@ -49,12 +49,14 @@ PC:      Claude Desktop (sohbet + MCP)                 |
             |       +-- REST :3350, sadece okuma --+     |
          Kütüphane (WAV + SQLite)                  Ableton Live 12.4
          snapshots/ (set JSON'ları)                (Producer Pal cihazı)
+         analiz/ (mix export, referans, sonuç)
             |
          Ableton Places
 ```
 
 - Hub `C:\Users\Numan\prod-asistani` içinde. Claude Desktop açılınca başlıyor; Desktop açık olduğu sürece her sohbetten (telefondan bile) kullanılabiliyor.
-- Kod ve kurallar GitHub'da; WAV'lar, veritabanı ve `.env` (API anahtarı) repo dışında.
+- Kod ve kurallar GitHub'da; WAV'lar, veritabanı, snapshot'lar, `analiz/` ve `.env` (API anahtarı) git dışında
+  (repo klasöründe, `.gitignore`'da; ayrı bir veri klasörü yok).
 - Yeni paket kurarken Claude Desktop kapalı olmalı (hub dosyası kilitli kalıyor). Kod değişince Desktop tepsiden Quit ile kapatılıp açılmalı (X ile kapatmak yetmez); açık kalan hub eski kodla çalışmaya devam eder.
 - **Sohbetten PC'ye giden tool çağrıları ~140 sn'de kesiliyor.** Uzun işler arka planda çalışmalı; sohbet başlatır,
   sonucu sonra okur.
@@ -79,7 +81,7 @@ PC:      Claude Desktop (sohbet + MCP)                 |
 ## Hub ne yapıyor
 
 Tool'lar: `ping`, `generate_sound`, `search_library`, `list_tag_rules`, `rate_sound`, `analyze_sound`,
-`project_snapshot`, `project_snapshot_status`, `project_report`, `project_diff`.
+`project_snapshot`, `project_snapshot_status`, `project_report`, `project_diff`, `analyze_mix`.
 
 - Üretim: ElevenLabs Sound Effects (model `eleven_text_to_sound_v3`). Süre 0.5–30 sn, `prompt_influence` 0–1.
 - Kayıt: sondaki sessizlik 30 ms fade ile kırpılır, dosya `<kategori>_<ad>_<NNNN>.wav` olarak `library/<kategori>/` altına gider.
@@ -137,6 +139,30 @@ Tool'lar: `ping`, `generate_sound`, `search_library`, `list_tag_rules`, `rate_so
   olmayan cihaz VST/AU. Zincirde `(VST)` işareti alır. Live parametre açıyorsa (Free Clip 2, T-De-Esser 2)
   değerleri normal yazılır; açmıyorsa `(VST, parametreler görünmüyor)` (TDR Nova, Youlean). Zug'da: TDR Nova,
   Vital, Youlean Loudness Meter 2, Free Clip 2, T-De-Esser 2.
+
+### Mix analizi (`analyze_mix`)
+
+Track Tool'un WAV sekmesinin hub hali (`hub/mix_analysis.py` hesap, `hub/mix.py` akış). Analiz session sonunda /
+şarkı bitimine doğru yapılır.
+
+- **Klasörler** (`C:\Users\Numan\prod-asistani\analiz\`, git dışı):
+  - `analiz\export\`: Numan Live'da mix export'unu buraya alır.
+  - `analiz\referans\<şarkı adı>\`: şarkıya başlarken seçtiği referansları buraya koyar (çoğunlukla MP3).
+  - `analiz\sonuclar\<YYYYMMDD-HHMMSS>_<dosya>.json`: tam sonuç (bölümler, high/mid/low karşılaştırmaları).
+- **Kullanım:** `analyze_mix()` = export'taki en yeni dosya + açık set'in adına göre referans klasörü (Live'dan
+  sadece okuma; set adı yoksa son snapshot'ın adı; klasör yok/boşsa referanssız). `file`, `references`, `song`,
+  `start`/`end` ("2:15" ya da saniye; sadece mix'e uygulanır, referanslar tüm parça) verilebilir.
+- **Ölçümler:** integrated / max short-term / max momentary LUFS (BS.1770-4), LRA, true peak (4x), sample peak, PLR,
+  BPM, crest ve <120 Hz crest, L/R korelasyonu, genişlik (S/M dB), 120 Hz altı S/M, 7 bant dengesi.
+- **Bantlar Track Tool'unkiler** (7 bant, 6 değil): sub 20–60, bas 60–120, lowmid 120–300, mid 300–1k,
+  himid 1k–4k, pres 4k–8k, air 8k–20k Hz. Mid (L+R)/2 sinyalinde, 7 bandın toplamına göre dB.
+- **Referans karşılaştırması:** referanslar mix'in integrated LUFS'una eşitlenir, bant/seviye farkları ondan
+  sonra (fark = mix − referans ortalaması; "f.high" = sadece yüksek enerjili bölümler). Loudness satırları ham.
+- **Track Tool'dan sapmalar (standart kazandı):** mono dosya tek kanal (Track Tool +3 dB sayıyordu); max short-term
+  100 ms adımla (Track Tool 1 sn; o değer JSON'da); true peak tüm sinyalde 4x polifaz FIR (Track Tool sadece tepe
+  yakını, 16 tap); dosyanın kendi örnekleme hızı (Track Tool tarayıcıda 48 kHz'e çeviriyordu).
+- **Süre:** 6:40 WAV + 3 × 6 dk MP3 ~22 sn → senkron (60 sn'yi geçerse arka plan akışına çevrilecek).
+- Test: `scripts/test_mix.py` (bilinen sinyaller + pyloudnorm, MCP üzerinden uçtan uca).
 
 ## Numan'ın proje düzeni (zug'dan; şablon için ham malzeme)
 
@@ -231,6 +257,11 @@ Tool'lar: `ping`, `generate_sound`, `search_library`, `list_tag_rules`, `rate_so
   Thr -20, release ≈ 12000 / BPM ms.
 - 2026-11-29: **VST tespiti native listeye dayanır** (Producer Pal okumada format/vendor yok). Free Clip 2 ve
   T-De-Esser 2 listeden çıkarıldı (yanlışlıkla native sayılıyordu). Live'ın açtığı VST parametreleri yazılır.
+- 2026-11-30: **Track Tool emekliye ayrıldı.** .als okuyucusu yerine `project_snapshot`, WAV analizi yerine
+  `analyze_mix`. Nota bulucu kullanılmadığı için taşınmadı. Kaynak arşivde: `docs/legacy/track-tool.html`.
+- 2026-11-30: `analyze_mix` Track Tool tanımlarıyla (aynı 7 bant, aynı kare/bölüm mantığı); standarttan sapan
+  yerlerde standart kullanıldı. Referanslar mix'in integrated LUFS'una eşitlenip bantlar öyle karşılaştırılır.
+  Veri `analiz/` altında (repo klasöründe, git dışı), süre ~20 sn olduğu için senkron.
 - 2026-11-29: **Simpler etkisiz değer kuralı** (key raporu): "default'a eşit mi" değil "etkisi var mı";
   koşullu gruplar `rules/snapshot.json` → `effectless`. Simpler modu zincirde yazılır.
 
@@ -268,24 +299,30 @@ Tool'lar: `ping`, `generate_sound`, `search_library`, `list_tag_rules`, `rate_so
   bağlı iki compressor var.
 - Ölçüm kulakla çoğunlukla örtüştü (boğuk kick, koyu hat, vuruşlu/vuruşsuz attack). Yanıldığı yerler düzeltildi; daha fazla ölçüm mühendisliğine girilmeyecek.
 
-## Durum (29 Kasım 2026)
+## Durum (30 Kasım 2026)
 
 - Çalışıyor: hub, ElevenLabs adaptörü (free plan), kütüphane (20 ses, puanlı), Ableton Places.
 - Çalışıyor: Producer Pal köprüsü (sadece okuma), arka plan snapshot, chains, status, report, diff (Zug'da
   `scripts/test_snapshot.py` ile doğrulandı, sohbetten de denendi).
 - Zug ölçümleri: chains ~4–5 sn, cache 283/283 cihaz, 8 scene; tam okuma ~106 sn.
 - Şablon template1 hazır (Templates klasöründe); tam okuması ~10 sn, key raporu ~5.7 bin karakter.
-- Track Tool: ayrı bir tarayıcı aracı (.als okuma, WAV analizi, nota bulma), hub'a bağlı değil. .als okuyucusu
-  snapshot sayesinde büyük ihtimalle gereksiz; WAV analizi ve nota bulma için karar sonra.
+- Çalışıyor: `analyze_mix` (`scripts/test_mix.py` 30/30; gerçek bir mix + referansla sohbetten henüz denenmedi).
+- Track Tool emekli (`docs/legacy/track-tool.html`).
 
 ## Sıradaki adımlar
 
-1. **Şablonu ilk parçada dene:** template1 ile yeni parçaya başla, eksik/fazla cihazları not et.
-2. **Drum üreticisi denemeleri:** DD-Shooter / Sonura Flow elle; olmazsa Stable Audio 3.0 Small SFX.
-3. **ElevenLabs Audio Isolation adaptörü:** film/YouTube'dan alınan vokal sample'ları arka plandan temizlemek
-   (imzayla doğrudan ilgili).
-4. İleride: VST'ler, çakışma analizi (FreqFriction), Extensions SDK (Live 13); Eleven Music küçük testi, Voice
-   Changer, CLAP araması.
+1. **Şablonu ilk parçada dene:** template1 ile yeni parçaya başla, eksik/fazla cihazları not et. Referansları
+   `analiz\referans\<şarkı>\`'na koy, sona doğru `analyze_mix`.
+2. **Toplu "amelelik" komutları** (BPM değişince ducking release'lerini toplu güncellemek, şablon zinciriyle yeni
+   track açmak vb.): kod yazmadan, gerçek şarkılarda sohbetten Producer Pal ile yapılacak. Tekrar edenler sonra
+   hub'a alınır.
+3. **Vokal sample hattı:** ElevenLabs Audio Isolation adaptörü. Önce Numan'ın kullandığı online vocal remover'la
+   aynı sample üzerinde kör A/B. İyiyse temizlenen vokal tag'lerle kütüphaneye girer.
+4. **Kulak** (track bazlı canlı ölçüm, frekans çakışması): kurulmadan önce ayrı bir sohbette kapsam, giriş noktası
+   ve kullanım şekli kararlaştırılacak. Küçük, geri alınabilir adımlarla.
+5. İleride: drum üreticisi denemeleri (DD-Shooter / Sonura Flow elle; olmazsa Stable Audio 3.0 Small SFX), VST'ler,
+   Extensions SDK (Live 13); Eleven Music küçük testi, Voice Changer, CLAP araması; `analyze_mix`'e
+   `ref_start`/`ref_end`.
 
 ## Nasıl devam edilir
 

@@ -20,3 +20,6 @@ snapshots/
 *.asd
 Thumbs.db
 desktop.ini
+
+# Mix analizi verisi (export, referans, sonuçlar)
+analiz/

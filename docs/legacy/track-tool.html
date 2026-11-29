@@ -1,0 +1,2494 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Track Tool</title>
+<style>
+:root{
+  --bg:#0e0f11; --panel:#16181c; --panel2:#1d2026; --line:#2a2e36; --fg:#e6e8ec; --muted:#8b93a1;
+  --acc:#ff5a36; --acc2:#4cc2ff; --warn:#f2c14e;
+  color-scheme: dark;
+}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+header{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px solid var(--line);padding:10px 18px;display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+header .logo{font-weight:700;letter-spacing:.14em;font-size:13px}
+header .logo b{color:var(--acc)}
+nav{display:flex;gap:4px}
+nav button{background:none;border:1px solid transparent;color:var(--muted);padding:6px 14px;border-radius:6px;font:inherit;cursor:pointer}
+nav button:hover{color:var(--fg)}
+nav button.on{color:var(--fg);background:var(--panel2);border-color:var(--line)}
+nav button .dot{display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--line);margin-left:7px;vertical-align:middle}
+nav button.has .dot{background:var(--acc)}
+.spacer{flex:1}
+main{max-width:1180px;margin:0 auto;padding:18px}
+.tab{display:none}.tab.on{display:block}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px;margin-bottom:14px}
+.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+@media(max-width:760px){.grid2{grid-template-columns:1fr}}
+.drop{border:1.5px dashed var(--line);border-radius:10px;padding:26px 16px;text-align:center;color:var(--muted);cursor:pointer;background:var(--panel);margin-bottom:14px;transition:border-color .12s,background .12s}
+.drop:hover,.drop.over{border-color:var(--acc);color:var(--fg);background:var(--panel2)}
+.btn{background:var(--panel2);border:1px solid var(--line);color:var(--fg);padding:7px 14px;border-radius:6px;font:inherit;cursor:pointer}
+.btn:hover{border-color:var(--muted)}
+.btn.sm{padding:3px 9px;font-size:12px}
+.btn.pri{background:var(--acc);border-color:var(--acc);color:#140500;font-weight:600}
+.muted{color:var(--muted)}
+.mono,pre.rep{font-family:ui-monospace,"Cascadia Mono",Consolas,Menlo,monospace}
+.pill{display:inline-block;padding:1px 8px;border-radius:99px;border:1px solid var(--line);font-size:12px;color:var(--muted)}
+h3{margin:0 0 10px;font-size:12px;letter-spacing:.1em;text-transform:uppercase;color:var(--muted);font-weight:600}
+table.t{border-collapse:collapse;width:100%;font-size:13px;font-variant-numeric:tabular-nums}
+table.t th,table.t td{padding:5px 9px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
+table.t th:first-child,table.t td:first-child{text-align:left}
+table.t th{color:var(--muted);font-weight:500}
+pre.rep{background:#0a0b0d;border:1px solid var(--line);border-radius:8px;padding:12px;font-size:12px;line-height:1.5;max-height:420px;overflow:auto;white-space:pre;margin:0}
+canvas{display:block;width:100%}
+input,select{background:var(--panel2);border:1px solid var(--line);color:var(--fg);border-radius:6px;padding:5px 8px;font:inherit}
+input[type=checkbox]{accent-color:var(--acc)}
+#toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:var(--fg);color:var(--bg);padding:8px 16px;border-radius:8px;font-weight:600;opacity:0;pointer-events:none;transition:opacity .2s}
+#toast.on{opacity:1}
+.note{font-size:12px;color:var(--muted);margin:0 0 14px}
+</style>
+</head>
+<body>
+<header>
+  <div class="logo"><b>TRACK</b> TOOL</div>
+  <nav id="nav">
+    <button data-t="als">Proje<span class="dot"></span></button>
+    <button data-t="wav">WAV<span class="dot"></span></button>
+    <button data-t="note">Nota<span class="dot"></span></button>
+  </nav>
+  <div class="spacer"></div>
+  <span class="muted" id="replen"></span>
+  <button class="btn" id="copyTab">Bu sekmenin raporu</button>
+  <button class="btn pri" id="copyAll">Tüm raporu kopyala</button>
+</header>
+<main>
+  <p class="note">Dosyayı sayfanın herhangi bir yerine bırakabilirsin (.als → Proje, ses → açık sekme). Dosyalar bu bilgisayarda işlenir, hiçbir yere yüklenmez. Araç yorum yapmaz, sadece değerleri gösterir.</p>
+  <section class="tab" id="tab-als"></section>
+  <section class="tab" id="tab-wav"></section>
+  <section class="tab" id="tab-note"></section>
+</main>
+<div id="toast"></div>
+<script>/* als.js — Ableton Live 12 .als project reader (TT.als). Plain script, no deps. */
+(function () {
+  'use strict';
+  const TT = (globalThis.TT = globalThis.TT || {});
+
+  // ---------------------------------------------------------------- DOM helpers (xmldom + browser safe)
+  function els(n) {
+    const out = [];
+    if (!n) return out;
+    const cn = n.childNodes;
+    for (let i = 0; i < cn.length; i++) if (cn[i].nodeType === 1) out.push(cn[i]);
+    return out;
+  }
+  function tag(e) { return e.tagName || e.nodeName; }
+  function child(el, path) {
+    let cur = el;
+    const parts = path.split('/');
+    for (let p = 0; p < parts.length && cur; p++) {
+      const name = parts[p];
+      const cn = cur.childNodes;
+      let found = null;
+      for (let i = 0; i < cn.length; i++) {
+        const c = cn[i];
+        if (c.nodeType === 1 && tag(c) === name) { found = c; break; }
+      }
+      cur = found;
+    }
+    return cur || null;
+  }
+  function val(el, path) {
+    const c = path ? child(el, path) : el;
+    if (!c) return null;
+    const v = c.getAttribute('Value');
+    return v === '' && !c.hasAttribute('Value') ? null : v;
+  }
+  function pv(s) { // parse Value string
+    if (s === null || s === undefined) return null;
+    if (s === 'true') return true;
+    if (s === 'false') return false;
+    if (s !== '' && isFinite(Number(s))) return Number(s);
+    return s;
+  }
+  function num(el, path, d) { const v = pv(val(el, path)); return typeof v === 'number' ? v : (d === undefined ? null : d); }
+  function manual(el, path) { return pv(val(el, path ? path + '/Manual' : 'Manual')); }
+  function idOf(el, path) { const c = child(el, path ? path + '/AutomationTarget' : 'AutomationTarget'); return c ? c.getAttribute('Id') : null; }
+  function attr(e, a) { return e.getAttribute(a); }
+
+  // ---------------------------------------------------------------- formatting
+  const N = (x, d) => { if (typeof x !== 'number' || !isFinite(x)) return String(x); return String(+x.toFixed(d === undefined ? 2 : d)); };
+  const lin2db = (v) => (v > 0 ? 20 * Math.log10(v) : -Infinity);
+  function dbS(db, signed) {
+    if (db === -Infinity) return '-inf dB';
+    if (typeof db !== 'number' || !isFinite(db)) return String(db);
+    return (signed !== false && db > 0 ? '+' : '') + N(db, 1) + 'dB';
+  }
+  function hz(v) { if (typeof v !== 'number') return String(v); return v >= 1000 ? N(v / 1000, 2) + 'kHz' : N(v, v < 100 ? 1 : 0) + 'Hz'; }
+  function ms(v) { if (typeof v !== 'number') return String(v); return v >= 1000 ? N(v / 1000, 2) + 's' : N(v, v < 10 ? 2 : 1) + 'ms'; }
+  const pct = (v) => N(v * 100, 0) + '%';
+  function panS(v) { if (Math.abs(v) < 0.005) return 'C'; return (v < 0 ? 'L' : 'R') + N(Math.abs(v) * 50, 0); }
+  function noteName(n) { const nn = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B']; return nn[((n % 12) + 12) % 12] + (Math.floor(n / 12) - 2); }
+  function base(p) { return p ? String(p).split(/[\\/]/).pop() : ''; }
+  // MidiControllerRange of a param is expressed in linear amplitude for gain params (min/max are 10^(k/20)).
+  function isLinRange(min, max) {
+    if (typeof min !== 'number' || typeof max !== 'number' || min < 0 || max <= 0) return false;
+    const kmax = 20 * Math.log10(max);
+    if (Math.abs(kmax - Math.round(kmax)) > 0.01 || Math.abs(kmax) > 40) return false;
+    if (min === 0) return Math.round(kmax) !== 0;
+    const kmin = 20 * Math.log10(min);
+    return Math.abs(kmin - Math.round(kmin)) <= 0.01 && kmin < kmax;
+  }
+  function fmtVal(name, v, rg) {
+    if (typeof v === 'boolean') return v ? 'on' : 'off';
+    if (typeof v !== 'number') return String(v);
+    if (rg && isLinRange(rg[0], rg[1])) return dbS(lin2db(v));
+    if (/Freq/.test(name)) return hz(v);
+    return N(v, Math.abs(v) >= 100 ? 1 : 3);
+  }
+
+  const FRIENDLY = {
+    Eq8: 'EQ Eight', Compressor2: 'Compressor', GlueCompressor: 'Glue Compressor', StereoGain: 'Utility',
+    OriginalSimpler: 'Simpler', MultiSampler: 'Sampler', Saturator: 'Saturator', Reverb: 'Reverb', Delay: 'Delay',
+    Echo: 'Echo', Limiter: 'Limiter', AutoFilter2: 'Auto Filter', AutoFilter: 'Auto Filter (legacy)', AutoPan2: 'Auto Pan-Tremolo',
+    AutoPan: 'Auto Pan (legacy)', Gate: 'Gate', DrumBuss: 'Drum Buss', Roar: 'Roar', MultibandDynamics: 'Multiband Dynamics',
+    Amp: 'Amp', Erosion: 'Erosion', Overdrive: 'Overdrive', Redux2: 'Redux', Redux: 'Redux (legacy)', Tuner: 'Tuner',
+    SpectrumAnalyzer: 'Spectrum', Shifter: 'Shifter', Chorus2: 'Chorus-Ensemble', PhaserNew: 'Phaser-Flanger',
+    FilterDelay: 'Filter Delay', BeatRepeat: 'Beat Repeat', Corpus: 'Corpus', Resonator: 'Resonator', Vinyl: 'Vinyl Distortion',
+    Pedal: 'Pedal', Looper: 'Looper', Hybrid: 'Hybrid Reverb', Transmute: 'Transmute', Cabinet: 'Cabinet', Tube: 'Dynamic Tube',
+    AudioEffectGroupDevice: 'Audio Effect Rack', InstrumentGroupDevice: 'Instrument Rack', DrumGroupDevice: 'Drum Rack',
+    MidiEffectGroupDevice: 'MIDI Effect Rack', Operator: 'Operator', InstrumentVector: 'Wavetable', UltraAnalog: 'Analog', Drift: 'Drift',
+  };
+  const RACKS = { AudioEffectGroupDevice: 1, InstrumentGroupDevice: 1, DrumGroupDevice: 1, MidiEffectGroupDevice: 1 };
+  const PLAIN_SKIP = { LomId: 1, LomIdView: 1, IsExpanded: 1, BreakoutIsExpanded: 1, ModulationSourceCount: 1, LastSelectedTimeableIndex: 1, LastSelectedClipEnvelopeIndex: 1, IsFolded: 1, ShouldShowPresetName: 1, Annotation: 1, MpePitchBendUsesTuning: 1, ViewData: 1, OverwriteProtectionNumber: 1, UserName: 1, Pointee: 1 };
+  const PARAM_SKIP = { LastPresetRef: 1, SourceContext: 1, Branches: 1, ParametersListWrapper: 1, PatchSlot: 1, ParameterList: 1, PluginDesc: 1, ViewData: 1, LockedScripts: 1, IdRefList: 1, FileDropList: 1, MpeSettings: 1 };
+
+  function isDevice(e) { return !!child(e, 'ParametersListWrapper'); }
+
+  // ---------------------------------------------------------------- generic param extraction
+  function collectParams(el, pre, out, plain, depth) {
+    const cs = els(el);
+    for (let i = 0; i < cs.length; i++) {
+      const c = cs[i], t = tag(c);
+      if (PARAM_SKIP[t] || /^MacroControls\./.test(t) || /^MacroDisplayNames\./.test(t)) continue;
+      if (isDevice(c)) continue;
+      const m = child(c, 'Manual');
+      if (m) {
+        const mr = child(c, 'MidiControllerRange');
+        out.push({
+          p: pre + t, v: pv(m.getAttribute('Value')),
+          min: mr ? num(mr, 'Min') : null, max: mr ? num(mr, 'Max') : null,
+          id: idOf(c),
+        });
+      } else if (c.hasAttribute('Value')) {
+        if (depth === 0 && !PLAIN_SKIP[t]) plain[t] = pv(c.getAttribute('Value'));
+      } else if (t !== 'Branches') {
+        if (depth < 6) collectParams(c, pre + t + '/', out, plain, depth + 1);
+      }
+    }
+  }
+
+  // ---------------------------------------------------------------- device parsing
+  function routeInfo(r, ctx) {
+    if (!r) return null;
+    const target = val(r, 'Target') || '';
+    const up = val(r, 'UpperDisplayString') || '', lo = val(r, 'LowerDisplayString') || '';
+    return { target, up, lo };
+  }
+  function parseSidechain(el, ctx) {
+    const cs = els(el);
+    for (let i = 0; i < cs.length; i++) {
+      const t = tag(cs[i]);
+      if (!/SideChain$/.test(t)) continue;
+      const sc = cs[i];
+      const on = manual(sc, 'OnOff');
+      if (on === null) continue;
+      const rinfo = routeInfo(child(sc, 'RoutedInput/Routable'));
+      const out = { on: on === true, src: null, tap: null, wet: num(sc, 'DryWet/Manual'), gain: num(sc, 'RoutedInput/Volume/Manual'), eq: null, listen: false };
+      if (rinfo) {
+        const m = /^AudioIn\/Track\.(\d+)\/(.*)$/.exec(rinfo.target);
+        out.src = /\/None$/.test(rinfo.target) ? null : (m && ctx.trackNames[m[1]] ? ctx.trackNames[m[1]] : (rinfo.up || rinfo.target));
+        out.tap = rinfo.lo || (m ? m[2] : '');
+        out.raw = rinfo.target;
+      }
+      // sidechain EQ: either child SideChainEq (On/Mode/..) or flat SideChainEq_* under device
+      const eqc = child(el, 'SideChainEq');
+      if (eqc) {
+        out.eq = { on: manual(eqc, 'On'), mode: manual(eqc, 'Mode'), freq: manual(eqc, 'Freq'), q: manual(eqc, 'Q'), gain: manual(eqc, 'Gain') };
+      } else if (child(el, 'SideChainEq_On')) {
+        out.eq = { on: manual(el, 'SideChainEq_On'), mode: manual(el, 'SideChainEq_Mode'), freq: manual(el, 'SideChainEq_Freq'), q: manual(el, 'SideChainEq_Q'), gain: manual(el, 'SideChainEq_Gain') };
+      }
+      out.listen = manual(el, 'SideListen') === true;
+      return out;
+    }
+    return null;
+  }
+
+  function parseDevice(el, ctx, tr) {
+    const type = tag(el);
+    const dev = { type, name: FRIENDLY[type] || type, user: val(el, 'UserName') || '', on: manual(el, 'On') !== false, params: [], pm: {}, rg: {}, plain: {}, sc: null, branches: null, macros: null, plugin: null, samples: [], summary: '', ord: 0 };
+    ctx.devCount++;
+    const oid = idOf(el, 'On');
+    if (oid) ctx.ids[oid] = { dev, p: 'Device On' };
+    if (type === 'PluginDevice') {
+      const pd = child(el, 'PluginDesc');
+      const info = pd ? els(pd)[0] : null;
+      if (info) {
+        const it = tag(info);
+        const nm = val(info, 'Name') || val(info, 'PlugName') || '?';
+        const fmt = /^Vst3/.test(it) ? 'VST3' : /^Au/.test(it) ? 'AU' : /^Vst/.test(it) ? 'VST2' : it;
+        dev.plugin = { name: nm, format: fmt };
+        dev.name = nm;
+      } else dev.plugin = { name: 'plugin', format: '?' };
+      const pl = els(child(el, 'ParameterList'));
+      for (let i = 0; i < pl.length; i++) {
+        const id = idOf(pl[i], 'ParameterValue');
+        if (id) ctx.ids[id] = { dev, p: 'param ' + (val(pl[i], 'ParameterName') || '#' + attr(pl[i], 'Id')) };
+      }
+    } else if (type === 'MxDeviceAudioEffect' || type === 'MxDeviceMidiEffect' || type === 'MxDeviceInstrument') {
+      const fr = child(el, 'PatchSlot/Value/MxPatchRef/FileRef');
+      const fn = fr ? base(val(fr, 'Path') || val(fr, 'RelativePath')).replace(/\.amxd$/i, '') : '';
+      dev.plugin = { name: fn || 'Max device', format: 'M4L' };
+      dev.name = 'M4L ' + (fn || '?');
+    } else {
+      collectParams(el, '', dev.params, dev.plain, 0);
+      for (let i = 0; i < dev.params.length; i++) {
+        const q = dev.params[i];
+        dev.pm[q.p] = q.v; dev.rg[q.p] = q.min !== null ? [q.min, q.max] : null;
+        if (q.id) ctx.ids[q.id] = { dev, p: q.p, rg: dev.rg[q.p] };
+      }
+    }
+    dev.sc = parseSidechain(el, ctx);
+    if (type === 'OriginalSimpler' || type === 'MultiSampler') {
+      const parts = child(el, 'Player/MultiSampleMap/SampleParts');
+      if (parts) {
+        const ps = els(parts);
+        for (let i = 0; i < ps.length; i++) {
+          const fr = child(ps[i], 'SampleRef/FileRef');
+          const nm = fr ? base(val(fr, 'Path') || val(fr, 'RelativePath')) : '';
+          if (nm) dev.samples.push(nm);
+        }
+      }
+    }
+    if (RACKS[type]) {
+      dev.branches = [];
+      const br = child(el, 'Branches');
+      const bl = els(br);
+      for (let i = 0; i < bl.length; i++) {
+        const b = bl[i];
+        const mx = child(b, 'MixerDevice');
+        const ch = { name: val(b, 'Name/EffectiveName') || val(b, 'Name/UserName') || '', vol: null, mute: false, solo: val(b, 'IsSoloed') === 'true', pan: null, note: null, devices: [] };
+        if (mx) {
+          const spk = manual(mx, 'Speaker');
+          ch.mute = spk === false;
+          const vv = manual(mx, 'Volume'); ch.vol = typeof vv === 'number' ? lin2db(vv) : null;
+          ch.pan = manual(mx, 'Panorama');
+          for (const k of ['Speaker', 'Volume', 'Panorama']) {
+            const id = idOf(mx, k); if (id) ctx.ids[id] = { dev, p: 'Chain ' + (ch.name || i + 1) + ' ' + k, rg: k === 'Volume' ? [0.0003162277571, 1.99526238] : null, chain: true };
+          }
+        }
+        const rn = val(b, 'ZoneSettings/ReceivingNote');
+        if (rn !== null && tag(b) === 'DrumBranch') ch.note = noteName(Number(rn));
+        const dc = child(b, 'DeviceChain');
+        const dcc = dc ? els(dc)[0] : null;
+        const dv = dcc ? child(dcc, 'Devices') : null;
+        ch.devices = parseDeviceList(dv, ctx, tr);
+        dev.branches.push(ch);
+      }
+      dev.macros = [];
+      for (let i = 0; i < 16; i++) {
+        const mc = child(el, 'MacroControls.' + i);
+        if (!mc) continue;
+        const nm = val(el, 'MacroDisplayNames.' + i) || ('Macro ' + (i + 1));
+        const v = manual(el, 'MacroControls.' + i);
+        const id = idOf(el, 'MacroControls.' + i);
+        if (id) ctx.ids[id] = { dev, p: 'Macro ' + (i + 1) + ' ' + nm };
+        dev.macros.push({ i, name: nm, v, named: nm !== 'Macro ' + (i + 1) });
+      }
+    }
+    dev.summary = summarizeDevice(dev, ctx);
+    tr.allDevs.push(dev);
+    return dev;
+  }
+  function parseDeviceList(devsEl, ctx, tr) {
+    const out = [];
+    if (!devsEl) return out;
+    const cs = els(devsEl);
+    for (let i = 0; i < cs.length; i++) out.push(parseDevice(cs[i], ctx, tr));
+    return out;
+  }
+
+  // ---------------------------------------------------------------- curated formatters
+  const EQ_MODES = ['HP48', 'HP12', 'lowshelf', 'bell', 'notch', 'highshelf', 'LP12', 'LP48'];
+  function eq8Summary(dev) {
+    const pm = dev.pm, mode = dev.plain.Mode;
+    const sides = mode === 0 || mode === undefined ? ['A'] : ['A', 'B'];
+    const pre = mode === 1 ? { A: 'L:', B: 'R:' } : mode === 2 ? { A: 'M:', B: 'S:' } : { A: '', B: '' };
+    const bands = [];
+    for (let i = 0; i < 8; i++) for (const s of sides) {
+      const b = `Bands.${i}/Parameter${s}/`;
+      if (pm[b + 'IsOn'] !== true) continue;
+      bands.push(pre[s] + eqBand(pm[b + 'Mode'], pm[b + 'Freq'], pm[b + 'Gain'], pm[b + 'Q']));
+    }
+    let h = (mode === 1 ? '[L/R] ' : mode === 2 ? '[M/S] ' : '');
+    if (typeof pm.GlobalGain === 'number' && Math.abs(pm.GlobalGain) > 0.001) h += 'gain ' + dbS(pm.GlobalGain) + ' | ';
+    if (typeof pm.Scale === 'number' && Math.abs(pm.Scale - 1) > 0.001) h += 'scale ' + N(pm.Scale, 2) + ' | ';
+    return h + (bands.length ? bands.join(' | ') : 'no active bands');
+  }
+  function eqBand(m, f, g, q) {
+    const nm = EQ_MODES[m];
+    if (nm === undefined) return `mode raw=${m} ${hz(f)} ${dbS(g)} Q${N(q, 2)}`;
+    if (m === 0 || m === 1 || m === 6 || m === 7) return nm + '@' + hz(f) + (Math.abs(q - 0.7071) > 0.02 ? ' Q' + N(q, 2) : '');
+    if (m === 4) return 'notch@' + hz(f) + ' Q' + N(q, 2);
+    return nm + ' ' + dbS(g) + '@' + hz(f) + ' Q' + N(q, 2);
+  }
+  function eq8Detail(dev) {
+    const pm = dev.pm, mode = dev.plain.Mode, out = [];
+    let off = 0;
+    for (let i = 0; i < 8; i++) for (const s of ['A', 'B']) {
+      const b = `Bands.${i}/Parameter${s}/`;
+      if (pm[b + 'IsOn'] === undefined) continue;
+      if (!pm[b + 'IsOn']) { off++; continue; }
+      out.push(`B${i + 1}${s} ${eqBand(pm[b + 'Mode'], pm[b + 'Freq'], pm[b + 'Gain'], pm[b + 'Q'])} (mode raw=${pm[b + 'Mode']})`);
+    }
+    return `EQ mode raw=${mode} (${mode === 0 ? 'Stereo' : mode === 1 ? 'L/R; A=L B=R' : mode === 2 ? 'M/S; A=M B=S' : '?'}) globalGain=${dbS(pm.GlobalGain)} scale=${N(pm.Scale)} adaptiveQ=${pm.AdaptiveQ}; active bands: ` + (out.join('; ') || 'none') + `; ${off} inactive bands omitted`;
+  }
+
+  // spec items: [path, label, unit, skipValue, gatePath]
+  function runSpec(dev, spec) {
+    const pm = dev.pm, parts = [];
+    for (const it of spec) {
+      const [p, label, unit, skip, gate] = it;
+      let v = pm[p];
+      if (v === undefined) continue;
+      if (gate && !pm[gate]) continue;
+      if (skip !== undefined && skip !== null && (v === skip || (typeof v === 'number' && typeof skip === 'number' && Math.abs(v - skip) <= 1e-3 * Math.max(1, Math.abs(skip))))) continue;
+      const rg = dev.rg[p];
+      let s;
+      switch (unit) {
+        case 'db': s = dbS(v); break;
+        case 'lin': s = typeof v === 'number' ? dbS(lin2db(v)) : String(v); break;
+        case 'ms': s = ms(v); break;
+        case 'hz': s = hz(v); break;
+        case 'pct': s = pct(v); break;
+        case 'pctraw': s = N(v, 0) + '%'; break;
+        case 'bool': if (v) parts.push(label); continue;
+        case 'boolv': s = v ? 'on' : 'off'; break;
+        case 'raw': s = 'raw=' + N(v, 3); break;
+        case 'st': s = N(v, 2) + 'st'; break;
+        case 'n': s = N(v, 3); break;
+        default: s = fmtVal(p, v, rg);
+      }
+      parts.push(label + ' ' + s);
+    }
+    return parts.join(' ');
+  }
+  const SPECS = {
+    Saturator: [['Type', 'type', 'raw'], ['PreDrive', 'drive', 'db', 0], ['BaseDrive', 'baseDrive', 'db', 0], ['PostDrive', 'out', 'db', 0], ['PostClip', 'postClip', 'raw', 0], ['PreDcFilter', 'dcFilter', 'bool'], ['ColorOn', 'color', 'boolv', true], ['ColorFrequency', 'colorFreq', 'hz', 1000, 'ColorOn'], ['ColorWidth', 'colorWidth', 'n', 0.3, 'ColorOn'], ['ColorDepth', 'colorDepth', 'db', 0, 'ColorOn'], ['BassShaperThreshold', 'bassThr', 'db', -50], ['DryWet', 'wet', 'pct', 1]],
+    Reverb: [['PreDelay', 'predelay', 'ms'], ['DecayTime', 'decay', 'ms'], ['RoomSize', 'size', 'n'], ['StereoSeparation', 'stereo', 'pctraw', 100], ['MixDirect', 'direct', 'auto'], ['MixReflect', 'reflect', 'auto', 1], ['MixDiffuse', 'diffuse', 'auto', 1], ['BandLowOn', 'inLowCut', 'bool'], ['BandHighOn', 'inHiCut', 'bool'], ['BandFreq', 'inFreq', 'hz', null, 'BandLowOn'], ['ShelfHighOn', 'hiShelf', 'boolv', true], ['ShelfHiFreq', 'hiShelfFreq', 'hz', 4500, 'ShelfHighOn'], ['ShelfHiGain', 'hiShelfGain', 'n', 0.7, 'ShelfHighOn'], ['ShelfLowOn', 'loShelf', 'bool'], ['ShelfLoFreq', 'loShelfFreq', 'hz', null, 'ShelfLowOn'], ['ShelfLoGain', 'loShelfGain', 'n', null, 'ShelfLowOn'], ['ChorusOn', 'chorus', 'boolv', true], ['FreezeOn', 'freeze', 'bool']],
+    Limiter: [['Gain', 'gain', 'db', 0], ['Ceiling', 'ceiling', 'db'], ['Release', 'release', 'ms'], ['AutoRelease', 'autoRelease', 'bool'], ['Lookahead', 'lookahead', 'raw', 0], ['Mode', 'mode', 'raw', 0], ['Maximize', 'maximize', 'bool'], ['LinkAmount', 'link', 'pct', 1]],
+    Gate: [['Threshold', 'thr', 'lin'], ['Return', 'return', 'db'], ['Attack', 'attack', 'ms'], ['Hold', 'hold', 'ms'], ['Release', 'release', 'ms'], ['Gain', 'floor', 'db'], ['FlipMode', 'flip', 'raw', 0], ['LookAhead', 'lookahead', 'raw', 0]],
+    AutoFilter2: [['Filter_Type', 'type', 'raw'], ['Filter_Frequency', 'freq', 'hz'], ['Filter_Resonance', 'res', 'n'], ['Filter_Drive', 'drive', 'n', 0], ['Filter_Morph', 'morph', 'n', 0], ['Lfo_Amount', 'lfoAmt', 'n', 0], ['Lfo_Waveform', 'lfoWave', 'raw', null, 'Lfo_Amount'], ['Lfo_TimeMode', 'lfoTimeMode', 'raw', null, 'Lfo_Amount'], ['Lfo_Frequency', 'lfoRate', 'hz', null, 'Lfo_Amount'], ['Lfo_SyncedRate', 'lfoSynced', 'raw', null, 'Lfo_Amount'], ['Envelope_Amount', 'envAmt', 'n', 0], ['SoftClipOn', 'softclip', 'bool'], ['DryWet', 'wet', 'pct', 1]],
+    AutoPan2: [['Mode', 'mode', 'raw'], ['Modulation_Amount', 'amount', 'pct'], ['Modulation_Waveform', 'wave', 'raw'], ['Modulation_TimeMode', 'timeMode', 'raw'], ['Modulation_Frequency', 'rate', 'hz'], ['Modulation_SyncedRate', 'synced', 'raw'], ['Modulation_Phase', 'phase', 'n'], ['Modulation_Invert', 'invert', 'bool']],
+    DrumBuss: [['EnableCompression', 'comp', 'bool'], ['DriveAmount', 'drive', 'n'], ['DriveType', 'driveType', 'raw'], ['CrunchAmount', 'crunch', 'n'], ['DampingFrequency', 'damp', 'hz'], ['TransientShaping', 'transients', 'n'], ['BoomAmount', 'boom', 'n'], ['BoomFrequency', 'boomFreq', 'hz', null, 'BoomAmount'], ['BoomDecay', 'boomDecay', 'n', null, 'BoomAmount'], ['InputTrim', 'in', 'lin'], ['OutputGain', 'out', 'lin'], ['DryWet', 'wet', 'pct', 1]],
+    StereoGain: [['Gain', 'gain', 'lin', 1], ['StereoWidth', 'width', 'pct', 1], ['Mono', 'mono', 'bool'], ['BassMono', 'bassMono', 'bool'], ['BassMonoFrequency', 'bassMonoFreq', 'hz', null, 'BassMono'], ['Balance', 'balance', 'n', 0], ['MidSideBalance', 'msBalance', 'n', 1], ['ChannelMode', 'channelMode', 'raw', 1], ['Mute', 'mute', 'bool'], ['PhaseInvertL', 'phaseL', 'bool'], ['PhaseInvertR', 'phaseR', 'bool'], ['DcFilter', 'dcFilter', 'bool']],
+    Shifter: [['Pitch_Coarse', 'coarse', 'st', 0], ['Pitch_Fine', 'fine', 'n', 0], ['Global_ShifterMode', 'mode', 'raw'], ['Lfo_Amount', 'lfoAmt', 'n', 0], ['Lfo_AmountPitch', 'lfoPitch', 'n', 0], ['Delay_On', 'delay', 'bool'], ['Global_DryWet', 'wet', 'pct', 1]],
+    Redux2: [['SampleRate', 'sampleRate', 'hz'], ['BitDepth', 'bits', 'n'], ['Jitter', 'jitter', 'n', 0], ['EnablePreFilter', 'preFilter', 'bool'], ['EnablePostFilter', 'postFilter', 'bool'], ['DryWet', 'wet', 'pct', 1]],
+    Amp: [['AmpType', 'type', 'raw'], ['Gain', 'gain', 'n'], ['Bass', 'bass', 'n'], ['Middle', 'mid', 'n'], ['Treble', 'treble', 'n'], ['Presence', 'presence', 'n'], ['Volume', 'volume', 'n'], ['DualMono', 'dualMono', 'bool'], ['DryWet', 'wet', 'pct', 1]],
+    Tuner: [['TuningFreq', 'tuning', 'hz', 440]],
+  };
+
+  function compSummary(dev) {
+    const pm = dev.pm;
+    const parts = [];
+    if (typeof pm.Threshold === 'number') parts.push('thr ' + dbS(lin2db(pm.Threshold)));
+    if (typeof pm.Ratio === 'number') parts.push('ratio ' + (pm.Ratio > 1e6 ? 'inf' : N(pm.Ratio, 2)) + ':1');
+    parts.push('attack ' + ms(pm.Attack));
+    parts.push(pm.AutoReleaseControlOnOff ? 'release auto' : 'release ' + ms(pm.Release));
+    if (typeof pm.Knee === 'number') parts.push('knee ' + N(pm.Knee, 1) + 'dB');
+    if (typeof pm.Gain === 'number' && pm.Gain !== 0) parts.push('makeup ' + dbS(pm.Gain));
+    if (pm.GainCompensation) parts.push('makeup auto');
+    if (typeof pm.DryWet === 'number' && pm.DryWet !== 1) parts.push('wet ' + pct(pm.DryWet));
+    parts.push('model raw=' + pm.Model);
+    if (pm.LookAhead) parts.push('lookahead raw=' + pm.LookAhead);
+    if (pm.LogEnvelope === false) parts.push('log env off');
+    return parts.join(' ');
+  }
+  const GLUE_ATT = [0.01, 0.1, 0.3, 1, 3, 10, 30], GLUE_REL = [0.1, 0.2, 0.4, 0.6, 0.8, 1.2], GLUE_RATIO = [2, 4, 10];
+  function glueSummary(dev) {
+    const pm = dev.pm, parts = [];
+    parts.push('thr ' + dbS(pm.Threshold));
+    parts.push('ratio ' + (GLUE_RATIO[pm.Ratio] !== undefined ? GLUE_RATIO[pm.Ratio] + ':1' : 'raw=' + pm.Ratio));
+    parts.push('attack ' + (GLUE_ATT[pm.Attack] !== undefined ? GLUE_ATT[pm.Attack] + 'ms' : 'raw=' + pm.Attack));
+    parts.push('release ' + (GLUE_REL[pm.Release] !== undefined ? GLUE_REL[pm.Release] + 's' : (pm.Release === 6 ? 'auto' : 'raw=' + pm.Release)));
+    parts.push('range raw=' + pm.Range);
+    if (pm.Makeup) parts.push('makeup ' + dbS(pm.Makeup));
+    if (pm.DryWet !== 1) parts.push('wet ' + pct(pm.DryWet));
+    if (pm.PeakClipIn) parts.push('clip on');
+    return parts.join(' ');
+  }
+  function delaySummary(dev) {
+    const pm = dev.pm, parts = [];
+    const side = (S) => pm['DelayLine_Sync' + S] ? `sync16th raw=${pm['DelayLine_SyncedSixteenth' + S]}` : ms(pm['DelayLine_SimpleDelayTime' + S]);
+    if (pm.DelayLine_Link) parts.push('L=R ' + side('L')); else parts.push('L ' + side('L') + ' R ' + side('R'));
+    if (pm.DelayLine_PingPong) parts.push('pingpong');
+    if (typeof pm.Feedback === 'number') parts.push('fb ' + pct(pm.Feedback));
+    if (pm.Freeze) parts.push('freeze');
+    if (pm.Filter_On) parts.push('filter ' + hz(pm.Filter_Frequency) + ' bw ' + N(pm.Filter_Bandwidth, 2));
+    if (pm.Modulation_AmountTime || pm.Modulation_AmountFilter) parts.push('mod time ' + N(pm.Modulation_AmountTime, 2) + ' filter ' + N(pm.Modulation_AmountFilter, 2));
+    parts.push('wet ' + pct(pm.DryWet));
+    return parts.join(' ');
+  }
+  function echoSummary(dev) {
+    const pm = dev.pm, parts = [];
+    const side = (S) => pm['Delay_Sync' + S] ? `sync div raw=${pm['Delay_SyncedDivision' + S]} 16th raw=${pm['Delay_SyncedSixteenth' + S]} mode raw=${pm['Delay_SyncMode' + S]}` : ms(pm['Delay_Time' + S] * 1000);
+    parts.push('L ' + side('L') + ' R ' + side('R'));
+    parts.push('fb ' + pct(pm.Feedback));
+    if (pm.InputGain) parts.push('in ' + dbS(pm.InputGain));
+    if (pm.OutputGain !== 1) parts.push('out raw=' + N(pm.OutputGain, 3));
+    if (pm.Filter_On) parts.push(`filter HP ${hz(pm.Filter_HighPassFrequency)} LP ${hz(pm.Filter_LowPassFrequency)}`);
+    if (pm.Reverb_Level) parts.push('reverb ' + N(pm.Reverb_Level, 2) + ' decay ' + N(pm.Reverb_Decay, 2));
+    if (pm.Modulation_AmountDelay || pm.Modulation_AmountFilter) parts.push('mod delay ' + N(pm.Modulation_AmountDelay, 2) + ' filter ' + N(pm.Modulation_AmountFilter, 2));
+    if (pm.Gate_On) parts.push('gate ' + N(pm.Gate_Threshold, 1) + 'dB');
+    if (pm.Ducking_On) parts.push('ducking ' + N(pm.Ducking_Threshold, 1) + 'dB');
+    parts.push('wet ' + pct(pm.DryWet));
+    return parts.join(' ');
+  }
+  function roarSummary(dev) {
+    const pm = dev.pm, parts = [];
+    parts.push('in ' + dbS(lin2db(pm.Input_InputGain)));
+    for (let k = 1; k <= 3; k++) {
+      if (!pm[`Stage${k}_On`]) continue;
+      let s = 'S' + k;
+      if (pm[`Stage${k}_Shaper_On`] && !(pm[`Stage${k}_Shaper_Amount`] === 0 && pm[`Stage${k}_Shaper_Type`] === 0)) s += ` shaper raw=${pm[`Stage${k}_Shaper_Type`]} amt ${N(pm[`Stage${k}_Shaper_Amount`], 2)}` + (pm[`Stage${k}_Shaper_Bias`] ? ' bias ' + N(pm[`Stage${k}_Shaper_Bias`], 2) : '') + (pm[`Stage${k}_Shaper_Trim`] !== 1 ? ' trim ' + dbS(lin2db(pm[`Stage${k}_Shaper_Trim`])) : '');
+      const fdef = pm[`Stage${k}_Filter_Type`] === 0 && Math.abs(pm[`Stage${k}_Filter_Frequency`] - 16000) < 20 && Math.abs(pm[`Stage${k}_Filter_Resonance`] - 0.1) < 0.005;
+      if (pm[`Stage${k}_Filter_On`] && !fdef) s += ` filter raw=${pm[`Stage${k}_Filter_Type`]} ${hz(pm[`Stage${k}_Filter_Frequency`])} res ${N(pm[`Stage${k}_Filter_Resonance`], 2)}`;
+      parts.push('(' + s + ')');
+    }
+    if (pm.Feedback_FeedbackAmount) parts.push('feedback ' + N(pm.Feedback_FeedbackAmount, 2));
+    if (pm.Output_CompressionAmount && Math.abs(pm.Output_CompressionAmount - 0.25) > 0.005) parts.push('comp ' + N(pm.Output_CompressionAmount, 2));
+    if (typeof pm.Output_OutputGain === 'number' && Math.abs(lin2db(pm.Output_OutputGain)) > 0.05) parts.push('out ' + dbS(lin2db(pm.Output_OutputGain)));
+    if (pm.Output_DryWet !== 1) parts.push('wet ' + pct(pm.Output_DryWet));
+    return parts.join(' ');
+  }
+  const SIMPLER_MODE = ['Classic', 'One-Shot', 'Slicing'];
+  function samplerSummary(dev) {
+    const pm = dev.pm, parts = [];
+    if (dev.samples.length) {
+      const u = Array.from(new Set(dev.samples));
+      parts.push('sample: ' + u.slice(0, 3).join(', ') + (u.length > 3 ? ` (+${u.length - 3} more)` : ''));
+    }
+    if (dev.simplerMode !== undefined) parts.push('mode ' + (SIMPLER_MODE[dev.simplerMode] || 'raw=' + dev.simplerMode));
+    if (pm['Pitch/TransposeKey']) parts.push('transpose ' + N(pm['Pitch/TransposeKey'], 0) + 'st');
+    if (pm['Pitch/TransposeFine']) parts.push('detune ' + N(pm['Pitch/TransposeFine'], 0) + 'ct');
+    if (dev.filterOn && pm['Filter/Slot/Value/SimplerFilter/Freq'] !== undefined) parts.push(`filter raw=${pm['Filter/Slot/Value/SimplerFilter/Type']} ${hz(pm['Filter/Slot/Value/SimplerFilter/Freq'])} res ${N(pm['Filter/Slot/Value/SimplerFilter/Res'], 2)}`);
+    if (typeof pm['VolumeAndPan/Volume'] === 'number') parts.push('vol ' + dbS(pm['VolumeAndPan/Volume']));
+    if (pm['VolumeAndPan/Panorama']) parts.push('pan ' + N(pm['VolumeAndPan/Panorama'], 2));
+    const e = 'VolumeAndPan/Envelope/';
+    const envDefault = Math.abs(pm[e + 'AttackTime'] - 0.1) < 0.01 && Math.abs(pm[e + 'DecayTime'] - 600) < 1 && pm[e + 'SustainLevel'] === 1 && Math.abs(pm[e + 'ReleaseTime'] - 50) < 0.1;
+    if (pm[e + 'AttackTime'] !== undefined && !envDefault) parts.push(`A ${ms(pm[e + 'AttackTime'])} D ${ms(pm[e + 'DecayTime'])} S ${fmtVal('x', pm[e + 'SustainLevel'], dev.rg[e + 'SustainLevel'])} R ${ms(pm[e + 'ReleaseTime'])}`);
+    if (dev.simplerMode === 1 && pm['VolumeAndPan/OneShotEnvelope/FadeOutTime'] !== undefined && Math.abs(pm['VolumeAndPan/OneShotEnvelope/FadeOutTime'] - 0.1) > 0.05) parts.push('fadeout ' + ms(pm['VolumeAndPan/OneShotEnvelope/FadeOutTime']));
+    if (dev.reverse) parts.push('reverse');
+    if (dev.warpOn) parts.push('warp');
+    return parts.join(' | ');
+  }
+
+  function scText(sc) {
+    if (!sc || !sc.on || !sc.src) return '';
+    let s = 'SC<-' + (sc.src || '?') + (sc.tap ? '(' + sc.tap + ')' : '');
+    if (typeof sc.gain === 'number' && Math.abs(sc.gain - 1) > 0.001) s += ' scGain ' + dbS(lin2db(sc.gain));
+    if (typeof sc.wet === 'number' && sc.wet !== 1) s += ' scMix ' + pct(sc.wet);
+    if (sc.listen) s += ' listen';
+    if (sc.eq && sc.eq.on) s += ` scEQ raw-mode=${sc.eq.mode} ${hz(sc.eq.freq)} Q${N(sc.eq.q, 2)} ${dbS(sc.eq.gain)}`;
+    return s;
+  }
+
+  function summarizeDevice(dev) {
+    let s = '';
+    const t = dev.type;
+    if (t === 'Eq8') s = eq8Summary(dev);
+    else if (t === 'Compressor2') s = compSummary(dev);
+    else if (t === 'GlueCompressor') s = glueSummary(dev);
+    else if (t === 'Delay') s = delaySummary(dev);
+    else if (t === 'Echo') s = echoSummary(dev);
+    else if (t === 'Roar') s = roarSummary(dev);
+    else if (t === 'OriginalSimpler' || t === 'MultiSampler') s = samplerSummary(dev);
+    else if (SPECS[t]) s = runSpec(dev, SPECS[t]);
+    else if (dev.plugin) s = dev.plugin.format === 'M4L' ? '(Max for Live)' : '(' + dev.plugin.format + ')';
+    return s;
+  }
+
+  // ---------------------------------------------------------------- track parsing
+  function parseTrack(el, ctx, isMain) {
+    const type = tag(el);
+    const tr = { id: attr(el, 'Id'), kind: type, name: val(el, 'Name/EffectiveName') || val(el, 'Name/UserName') || type, group: val(el, 'TrackGroupId'), children: [], devices: [], allDevs: [], mute: false, solo: false, frozen: false, vol: null, pan: null, sends: [], out: '', clips: [], auto: [], midi: false, isMain: !!isMain };
+    tr.group = tr.group === null ? '-1' : tr.group;
+    const mixer = child(el, 'DeviceChain/Mixer');
+    if (mixer) {
+      const spk = manual(mixer, 'Speaker');
+      tr.mute = spk === false;
+      tr.solo = val(mixer, 'SoloSink') === 'true' || val(mixer, 'Solo') === 'true';
+      const v = manual(mixer, 'Volume'); tr.vol = typeof v === 'number' ? lin2db(v) : null;
+      tr.pan = manual(mixer, 'Pan');
+      const reg = (k, label, rg) => { const id = idOf(mixer, k); if (id) ctx.ids[id] = { tr, p: label, rg: rg || null, mixer: true }; };
+      reg('Volume', 'Volume', [0.0003162277571, 1.99526238]); reg('Pan', 'Pan'); reg('Speaker', 'Track Activator'); reg('On', 'Mixer On');
+      if (isMain) { tr.tempo = manual(mixer, 'Tempo'); tr.tsig = manual(mixer, 'TimeSignature'); reg('Tempo', 'Tempo'); reg('TimeSignature', 'Time Signature'); }
+      const sends = child(mixer, 'Sends');
+      const sl = els(sends);
+      for (let i = 0; i < sl.length; i++) {
+        const sv = manual(sl[i], 'Send');
+        const en = val(sl[i], 'EnabledByUser') !== 'false';
+        tr.sends.push({ i, db: typeof sv === 'number' ? lin2db(sv) : null, enabled: en });
+        const id = idOf(sl[i], 'Send'); if (id) ctx.ids[id] = { tr, p: 'Send ' + i, send: i, rg: [0.0003162277571, 1] };
+      }
+    }
+    tr.frozen = val(el, 'Freeze') === 'true';
+    const ro = child(el, 'DeviceChain/AudioOutputRouting');
+    if (ro) tr.out = routeText(routeInfo(ro), ctx);
+    tr.devices = parseDeviceList(child(el, 'DeviceChain/DeviceChain/Devices'), ctx, tr);
+    // name ordinals
+    const cnt = {}, tot = {};
+    for (const d of tr.allDevs) tot[d.name] = (tot[d.name] || 0) + 1;
+    for (const d of tr.allDevs) { cnt[d.name] = (cnt[d.name] || 0) + 1; d.ord = tot[d.name] > 1 ? cnt[d.name] : 0; }
+    // arrangement
+    if (!isMain && type !== 'ReturnTrack' && type !== 'GroupTrack') {
+      tr.midi = type === 'MidiTrack';
+      const evs = tr.midi ? child(el, 'DeviceChain/MainSequencer/ClipTimeable/ArrangerAutomation/Events') : child(el, 'DeviceChain/MainSequencer/Sample/ArrangerAutomation/Events');
+      const cl = els(evs);
+      for (let i = 0; i < cl.length; i++) tr.clips.push(parseClip(cl[i], tr.midi));
+      tr.clips.sort((a, b) => a.start - b.start);
+    }
+    // automation
+    const envs = els(child(el, 'AutomationEnvelopes/Envelopes'));
+    for (let i = 0; i < envs.length; i++) {
+      const pid = val(envs[i], 'EnvelopeTarget/PointeeId');
+      const evl = els(child(envs[i], 'Automation/Events'));
+      let n = 0, mn = Infinity, mx = -Infinity, t0 = Infinity, t1 = -Infinity;
+      for (let j = 0; j < evl.length; j++) {
+        const v = evl[j].getAttribute('Value'), tm = Number(evl[j].getAttribute('Time'));
+        let x = pv(v); if (typeof x === 'boolean') x = x ? 1 : 0;
+        if (typeof x === 'number') { if (x < mn) mn = x; if (x > mx) mx = x; }
+        if (tm > -1e6) { n++; if (tm < t0) t0 = tm; if (tm > t1) t1 = tm; }
+      }
+      if (n > 0) tr.auto.push({ pid, n, min: mn, max: mx, t0, t1 });
+    }
+    return tr;
+  }
+  function routeText(r, ctx) {
+    if (!r) return '';
+    const m = /^AudioOut\/Track\.(\d+)/.exec(r.target);
+    if (m && ctx.trackNames[m[1]]) return ctx.trackNames[m[1]] + (r.lo ? ' (' + r.lo + ')' : '');
+    if (r.target === 'AudioOut/GroupTrack') return 'Group';
+    return (r.up || r.target) + (r.lo ? ' ' + r.lo : '');
+  }
+  function parseClip(c, midi) {
+    const o = { start: num(c, 'CurrentStart', 0), end: num(c, 'CurrentEnd', 0), name: val(c, 'Name') || '', disabled: val(c, 'Disabled') === 'true' };
+    if (!midi) {
+      const fr = child(c, 'SampleRef/FileRef');
+      o.sample = fr ? base(val(fr, 'Path') || val(fr, 'RelativePath')) : '';
+      o.warp = val(c, 'IsWarped') === 'true';
+      o.warpMode = num(c, 'WarpMode');
+      o.pitch = num(c, 'PitchCoarse', 0); o.fine = num(c, 'PitchFine', 0);
+      const sv = num(c, 'SampleVolume', 1); o.gain = lin2db(sv);
+    } else {
+      let n = 0;
+      const kts = els(child(c, 'Notes/KeyTracks'));
+      const notes = [];
+      for (let i = 0; i < kts.length; i++) {
+        const key = num(kts[i], 'MidiKey', 0);
+        const ns = els(child(kts[i], 'Notes'));
+        for (let j = 0; j < ns.length; j++) {
+          n++;
+          notes.push({ key, t: Number(ns[j].getAttribute('Time')), d: Number(ns[j].getAttribute('Duration')), v: Number(ns[j].getAttribute('Velocity')), off: ns[j].getAttribute('IsEnabled') === 'false' });
+        }
+      }
+      o.notes = notes; o.noteCount = n;
+      notes.sort((a, b) => a.t - b.t || a.key - b.key);
+    }
+    return o;
+  }
+
+  const WARP_MODES = { 0: 'Beats', 1: 'Tones', 2: 'Texture', 3: 'Re-Pitch', 4: 'Complex', 6: 'Complex Pro' };
+
+  // ---------------------------------------------------------------- main parse
+  function parseXml(doc) {
+    const root = doc.documentElement;
+    const ls = child(root, 'LiveSet');
+    const model = { version: (root.getAttribute('Creator') || '').replace(/^Ableton\s+Live\s+/, ''), name: '', tempo: null, tsig: { num: 4, den: 4 }, locators: [], tracks: [], roots: [], returns: [], main: null, byId: {}, ids: {}, lengthBeats: 0, deviceCount: 0 };
+    const tracksEl = child(ls, 'Tracks');
+    const tels = els(tracksEl);
+    const ctx = { ids: model.ids, trackNames: {}, devCount: 0 };
+    for (const t of tels) ctx.trackNames[attr(t, 'Id')] = val(t, 'Name/EffectiveName') || val(t, 'Name/UserName') || '';
+    // sampler extras need the element: parse after the fact for simpler
+    for (const t of tels) {
+      const tr = parseTrack(t, ctx, false);
+      model.tracks.push(tr);
+      model.byId[tr.id] = tr;
+    }
+    // simpler/sampler extras (PlaybackMode etc.) are read from element: do a second light pass over devices
+    patchSamplers(tels, model);
+    for (const tr of model.tracks) {
+      if (tr.kind === 'ReturnTrack') model.returns.push(tr);
+    }
+    for (const tr of model.tracks) {
+      if (tr.kind === 'ReturnTrack') continue;
+      const p = tr.group !== '-1' ? model.byId[tr.group] : null;
+      if (p) p.children.push(tr); else model.roots.push(tr);
+    }
+    const mainEl = child(ls, 'MainTrack');
+    if (mainEl) {
+      model.main = parseTrack(mainEl, ctx, true);
+      model.main.name = 'Main';
+      if (typeof model.main.tempo === 'number') model.tempo = model.main.tempo;
+      if (typeof model.main.tsig === 'number') {
+        const v = model.main.tsig;
+        model.tsig = { num: (v % 99) + 1, den: Math.pow(2, Math.floor(v / 99)) };
+      }
+    }
+    // send names
+    for (const tr of model.tracks.concat([model.main])) {
+      if (!tr) continue;
+      for (const s of tr.sends) s.name = model.returns[s.i] ? model.returns[s.i].name : 'Send ' + (s.i + 1);
+    }
+    model.bpb = model.tsig.num * (4 / model.tsig.den);
+    const locs = els(child(ls, 'Locators/Locators'));
+    for (const l of locs) model.locators.push({ time: num(l, 'Time', 0), name: val(l, 'Name') || '' });
+    model.locators.sort((a, b) => a.time - b.time);
+    let len = 0;
+    for (const tr of model.tracks) for (const c of tr.clips) if (c.end > len) len = c.end;
+    model.lengthBeats = len;
+    model.deviceCount = ctx.devCount;
+    return model;
+  }
+  function patchSamplers(tels, model) {
+    // Simpler PlaybackMode / filter on / reverse / warp live in non-Manual elements; read them from the DOM element
+    const walk = (devsEl, tr) => {
+      const cs = els(devsEl);
+      for (const d of cs) {
+        const t = tag(d);
+        if (t === 'OriginalSimpler' || t === 'MultiSampler') {
+          const dev = findDev(tr, d);
+          if (dev) {
+            const pmode = val(d, 'Globals/PlaybackMode');
+            dev.simplerMode = pmode === null ? undefined : Number(pmode);
+            dev.filterOn = val(d, 'Filter/IsOn') === 'true';
+            dev.reverse = val(d, 'Player/Reverse') === 'true';
+            const sp = child(d, 'Player/MultiSampleMap/SampleParts');
+            const p0 = sp ? els(sp)[0] : null;
+            dev.warpOn = p0 ? val(p0, 'SampleWarpProperties/IsWarped') === 'true' : false;
+            dev.summary = summarizeDevice(dev);
+          }
+        }
+        if (RACKS[t]) {
+          const br = els(child(d, 'Branches'));
+          for (const b of br) {
+            const dc = child(b, 'DeviceChain'); const dcc = dc ? els(dc)[0] : null;
+            if (dcc) walk(child(dcc, 'Devices'), tr);
+          }
+        }
+      }
+    };
+    let k = 0;
+    for (const t of tels) { const tr = model.tracks[k++]; tr._cursor = 0; walk(child(t, 'DeviceChain/DeviceChain/Devices'), tr); }
+  }
+  // devices were pushed into tr.allDevs in post-order for racks; locate sampler by order of simpler occurrences
+  function findDev(tr, el) {
+    const sams = tr._sams || (tr._sams = tr.allDevs.filter((d) => d.type === 'OriginalSimpler' || d.type === 'MultiSampler'));
+    return sams[tr._cursor++];
+  }
+
+  function parseText(xml) {
+    if (typeof DOMParser === 'undefined') throw new Error('DOMParser yok');
+    return parseXml(new DOMParser().parseFromString(xml, 'text/xml'));
+  }
+  async function parseFile(buf, filename) {
+    const bytes = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
+    let xmlBytes = bytes;
+    if (bytes.length > 2 && bytes[0] === 0x1f && bytes[1] === 0x8b) {
+      const ds = new DecompressionStream('gzip');
+      const stream = new Blob([bytes]).stream().pipeThrough(ds);
+      xmlBytes = new Uint8Array(await new Response(stream).arrayBuffer());
+    }
+    await new Promise((r) => setTimeout(r));
+    const xml = new TextDecoder('utf-8').decode(xmlBytes);
+    await new Promise((r) => setTimeout(r));
+    const doc = new DOMParser().parseFromString(xml, 'text/xml');
+    await new Promise((r) => setTimeout(r));
+    const m = parseXml(doc);
+    if (filename) m.name = String(filename).replace(/\.als$/i, '');
+    return m;
+  }
+
+  // ---------------------------------------------------------------- report
+  function posStr(model, b) {
+    const bpb = model.bpb;
+    const bar = Math.floor(b / bpb + 1e-9) + 1;
+    const rem = b - (bar - 1) * bpb;
+    if (Math.abs(rem) < 1e-6) return String(bar);
+    return bar + '.' + N(rem + 1, 2);
+  }
+  function endStr(model, b) { // end is exclusive point; aligned -> last bar inclusive
+    const q = b / model.bpb;
+    if (Math.abs(q - Math.round(q)) < 1e-6) return String(Math.round(q));
+    return posStr(model, b);
+  }
+  function mergeRanges(clips, eps) {
+    const out = [];
+    for (const c of clips) {
+      const last = out[out.length - 1];
+      if (last && c.start <= last.end + eps) { if (c.end > last.end) last.end = c.end; last.n++; last.clips.push(c); }
+      else out.push({ start: c.start, end: c.end, n: 1, clips: [c] });
+    }
+    return out;
+  }
+  function devLabel(d) { return d.name + (d.ord ? '#' + d.ord : ''); }
+  function paramLabel(info) {
+    if (!info) return 'unknown target';
+    if (info.dev) {
+      let p = info.p.replace(/^Bands\.(\d)\/Parameter([AB])\//, (m, i, s) => 'B' + (Number(i) + 1) + s + ' ');
+      return devLabel(info.dev) + ' ' + p;
+    }
+    if (info.send !== undefined) return 'Send ' + (info.tr && info.tr.sends[info.send] && info.tr.sends[info.send].name || info.send);
+    return info.p;
+  }
+  function autoVal(info, v) {
+    if (!isFinite(v)) return '?';
+    if (info && info.rg && isLinRange(info.rg[0], info.rg[1])) return N(lin2db(v), 1) + 'dB';
+    if (info && /Freq/.test(info.p || '')) return hz(v);
+    return N(v, Math.abs(v) >= 100 ? 0 : 3);
+  }
+  function selectIds(model, trackIds) {
+    if (!trackIds || !trackIds.length) return null;
+    const sel = new Set();
+    const add = (t) => { sel.add(t.id); t.children.forEach(add); };
+    for (const id of trackIds) { const t = model.byId[id]; if (t) add(t); else if (model.main && id === 'main') sel.add('main'); }
+    return sel;
+  }
+  function paramList(dev) {
+    const out = [];
+    for (const q of dev.params) {
+      if (/^ModulationMatrix_/.test(q.p) && q.v === 0) continue;
+      if (/^Bands\./.test(q.p) || q.p === 'On') continue; // Eq8 bands handled separately
+      if (dev.type === 'OriginalSimpler' || dev.type === 'MultiSampler') {
+        // envelopes with Amount 0 have no effect: omit their detail params
+        if (q.p.indexOf('Pitch/Envelope/') === 0 && q.p !== 'Pitch/Envelope/IsOn' && dev.pm['Pitch/Envelope/Slot/Value/SimplerPitchEnvelope/Amount'] === 0) continue;
+        if (q.p.indexOf('Filter/Slot/Value/SimplerFilter/Envelope/') === 0 && !/Amount$/.test(q.p) && dev.pm['Filter/Slot/Value/SimplerFilter/Envelope/Amount'] === 0) continue;
+      }
+      out.push(q.p.replace(/Slot\/Value\/Simpler[A-Za-z]+\//, '') + '=' + fmtVal(q.p, q.v, q.min !== null ? [q.min, q.max] : null));
+    }
+    return out;
+  }
+  let RAW = false;
+  function deviceLines(dev, detail, ind, push) {
+    if (!detail && dev.type === 'SpectrumAnalyzer') return;
+    const flags = (dev.on ? '' : ' [off]');
+    const user = dev.user && dev.user !== dev.name ? ' "' + dev.user + '"' : '';
+    const sc = scText(dev.sc);
+    let line = ind + dev.name + user + flags;
+    if (dev.branches && !detail && dev.branches.length === 1 && !(dev.macros || []).some((m) => m.named)) {
+      const b = dev.branches[0];
+      let h = line + ' > chain' + (b.name ? ' "' + b.name + '"' : '');
+      if (b.mute) h += ' [muted]'; if (b.solo) h += ' [solo]';
+      if (b.vol !== null && Math.abs(b.vol) > 0.05) h += ' vol ' + dbS(b.vol);
+      push(h + ':');
+      for (const d of b.devices) deviceLines(d, detail, ind + '  ', push);
+      return;
+    }
+    if (dev.branches) {
+      line += ` (${dev.branches.length} chain${dev.branches.length === 1 ? '' : 's'})`;
+      push(line);
+      const named = (dev.macros || []).filter((m) => m.named);
+      if (named.length) push(ind + '  macros: ' + named.map((m) => m.name + '=' + N(m.v, 1)).join(', '));
+      else if (detail && dev.macros) { const nz = dev.macros.filter((m) => m.v); if (nz.length) push(ind + '  macros: ' + nz.map((m) => 'M' + (m.i + 1) + '=' + N(m.v, 1)).join(', ')); }
+      for (const b of dev.branches) {
+        let h = ind + '  chain' + (b.note ? ' [' + b.note + ']' : '') + (b.name ? ' "' + b.name + '"' : '');
+        if (b.mute) h += ' [muted]'; if (b.solo) h += ' [solo]';
+        if (b.vol !== null && Math.abs(b.vol) > 0.05) h += ' vol ' + dbS(b.vol);
+        if (b.pan) h += ' pan ' + panS(b.pan);
+        push(h + ':');
+        for (const d of b.devices) deviceLines(d, detail, ind + '    ', push);
+      }
+      return;
+    }
+    if (dev.plugin) line += ' ' + (dev.plugin.format === 'M4L' ? '(Max for Live)' : '(' + dev.plugin.format + ')');
+    else if (dev.summary) line += ': ' + dev.summary;
+    if (sc) line += ' ' + sc;
+    push(line);
+    if (detail) {
+      if (dev.type === 'Eq8' && RAW) push(ind + '  ' + eq8Detail(dev));
+      const pl = paramList(dev);
+      if (pl.length && (RAW || !dev.summary)) push(ind + '  params: ' + pl.join('; '));
+      if (dev.sc && !dev.sc.on) push(ind + '  sidechain: off' + (dev.sc.src ? ' (routed ' + dev.sc.src + ')' : ''));
+    }
+  }
+  function devBlock(d, detail, ind, push, seen, trName) {
+    if (detail) return deviceLines(d, detail, ind, push);
+    const tmp = [];
+    deviceLines(d, detail, ind, (x) => tmp.push(x));
+    if (!tmp.length) return;
+    const key = tmp.map((x) => x.trim()).join('\n');
+    if (key.length > 70 && seen[key]) {
+      const first = tmp[0].trim().split(/[:(>]/)[0].trim();
+      push(ind + first + ' = same as ' + seen[key]);
+      return;
+    }
+    if (key.length > 70) seen[key] = trName;
+    tmp.forEach(push);
+  }
+  function trackLine(model, tr) {
+    const k = { AudioTrack: 'A', MidiTrack: 'M', GroupTrack: 'G', ReturnTrack: 'R' }[tr.kind] || '?';
+    let s = (tr.isMain ? '[Main] ' : '[' + k + '] ') + tr.name;
+    if (tr.mute) s += ' [muted]';
+    if (tr.solo) s += ' [solo]';
+    if (tr.frozen) s += ' [frozen]';
+    const bits = [];
+    if (tr.vol !== null) bits.push('vol ' + dbS(tr.vol, false));
+    if (tr.pan) bits.push('pan ' + panS(tr.pan));
+    const sends = tr.sends.filter((x) => x.enabled && x.db !== null && x.db > -60).map((x) => (x.name || x.i) + ' ' + dbS(x.db, false));
+    if (sends.length) bits.push('sends: ' + sends.join(', '));
+    if (tr.out && tr.out !== 'Group' && tr.out !== 'Main' && tr.out !== 'Master') bits.push('out: ' + tr.out);
+    return s + (bits.length ? '  ' + bits.join(' | ') : '');
+  }
+  function trackArr(model, tr, opts, detail, ind, push) {
+    if (!tr.clips.length) return;
+    const bpb = model.bpb;
+    let rs = mergeRanges(tr.clips, 0.01);
+    if (!detail) { // tighten sparse tracks: widen the merge gap until <= 10 ranges
+      for (const gap of [bpb, 2 * bpb, 4 * bpb, 8 * bpb, 16 * bpb]) {
+        if (rs.length <= 10) break;
+        rs = mergeRanges(tr.clips, gap);
+      }
+    }
+    const sparse = (r) => r.clips.length > 1 && r.clips.reduce((a, c) => a + (c.end - c.start), 0) < (r.end - r.start) * 0.98;
+    const trunc = (x) => (x.length > 34 ? x.slice(0, 32) + '…' : x);
+    const samples = Array.from(new Set(tr.clips.map((c) => c.sample).filter(Boolean).map(trunc)));
+    const label = rs.map((r) => (endStr(model, r.end) === posStr(model, r.start) ? posStr(model, r.start) : posStr(model, r.start) + '-' + endStr(model, r.end)) + (!detail && sparse(r) ? '*' : '')).join(', ');
+    let s = ind + 'arr: bars ' + label + ' (' + tr.clips.length + ' clip' + (tr.clips.length === 1 ? '' : 's');
+    if (tr.midi) {
+      const nn = tr.clips.reduce((a, c) => a + c.noteCount, 0);
+      s += '; ' + nn + ' notes';
+      const names = Array.from(new Set(tr.clips.map((c) => c.name).filter(Boolean)));
+      if (names.length) s += '; names: ' + names.slice(0, 4).join(', ') + (names.length > 4 ? '…' : '');
+    } else if (samples.length) s += '; samples: ' + samples.slice(0, 3).join(', ') + (samples.length > 3 ? ` +${samples.length - 3}` : '');
+    push(s + ')');
+    if (detail) {
+      const key = (c) => [c.disabled, c.name, c.sample, c.warp, c.warpMode, c.pitch, c.fine, c.gain === undefined ? '' : N(c.gain, 1)].join('|');
+      const runs = [];
+      for (const c of tr.clips) {
+        const last = runs[runs.length - 1];
+        if (!tr.midi && last && key(last.c) === key(c)) { last.end = c.end; last.n++; } else runs.push({ c, start: c.start, end: c.end, n: 1 });
+      }
+      for (const run of runs) {
+        const c = run.c;
+        let l = ind + '  ' + posStr(model, run.start) + '-' + endStr(model, run.end) + (run.n > 1 ? ' (' + run.n + ' clips' + (mergeRanges(tr.clips.filter((x) => x.start >= run.start && x.end <= run.end), 0.01).length > 1 ? ', gaps' : '') + ')' : '') + (c.disabled ? ' [disabled]' : '');
+        if (c.name) l += ' "' + c.name + '"';
+        if (!tr.midi) {
+          l += ' ' + (c.sample || '(no file)') + ' warp ' + (c.warp ? (WARP_MODES[c.warpMode] || 'raw=' + c.warpMode) : 'off');
+          if (c.pitch || c.fine) l += ' pitch ' + c.pitch + 'st' + (c.fine ? ' ' + c.fine + 'ct' : '');
+          if (Math.abs(c.gain) > 0.05) l += ' gain ' + dbS(c.gain);
+        } else {
+          l += ' ' + c.noteCount + ' notes';
+          if (opts.includeMidi && c.notes.length) {
+            l += ': ' + c.notes.map((n) => noteName(n.key) + '@' + N(n.t, 2) + '+' + N(n.d, 2) + 'v' + N(n.v, 0)).join(' ');
+          }
+        }
+        push(l);
+      }
+    }
+  }
+  function trackAuto(model, tr, detail, ind, push) {
+    if (!tr.auto.length) return;
+    const items = tr.auto.map((a) => {
+      const info = model.ids[a.pid];
+      const lab = info ? paramLabel(Object.assign({ tr }, info)) : 'unknown target';
+      return { lab, a, info };
+    });
+    if (!detail) {
+      // group by device/target prefix
+      const g = {}, order = [];
+      for (const it of items) {
+        const key = it.info && it.info.dev ? devLabel(it.info.dev) : (it.info ? it.lab : 'unknown target');
+        if (!g[key]) { g[key] = []; order.push(key); }
+        g[key].push(it);
+      }
+      const parts = order.map((k) => {
+        const arr = g[k];
+        if (k === 'unknown target') return arr.length + 'x unknown target';
+        if (arr.length === 1 && !(arr[0].info && arr[0].info.dev)) return arr[0].lab + ' ' + arr[0].a.n + 'pts ' + autoVal(arr[0].info, arr[0].a.min) + '..' + autoVal(arr[0].info, arr[0].a.max);
+        const extra = arr.length > 6 ? ' +' + (arr.length - 6) + ' more' : '';
+        return k + ': ' + arr.slice(0, 6).map((it) => {
+          const short = it.lab.slice(k.length + 1) || 'On';
+          return short + ' ' + it.a.n + 'pts ' + autoVal(it.info, it.a.min) + '..' + autoVal(it.info, it.a.max);
+        }).join(', ') + extra;
+      });
+      push(ind + 'auto: ' + parts.join(' | '));
+    } else {
+      push(ind + 'auto:');
+      for (const it of items) push(ind + '  ' + it.lab + ': ' + it.a.n + ' pts, ' + autoVal(it.info, it.a.min) + '..' + autoVal(it.info, it.a.max) + (isFinite(it.a.t0) ? ' (bars ' + posStr(model, it.a.t0) + '-' + posStr(model, it.a.t1) + ')' : ''));
+    }
+  }
+  function buildReport(model, opts) {
+    opts = Object.assign({ mode: 'summary', trackIds: null, includeMidi: false, includeArrangement: true }, opts || {});
+    const detail = opts.mode === 'detail'; RAW = !!opts.rawParams; const outline = opts.mode === 'outline';
+    const sel = selectIds(model, opts.trackIds);
+    const L = [];
+    const push = (s) => L.push(s);
+    push('=== ABLETON PROJECT ===');
+    const bars = Math.ceil(model.lengthBeats / model.bpb - 1e-9);
+    push([model.name ? 'Set: ' + model.name : null, 'Live ' + model.version, model.tempo !== null ? N(model.tempo, 2) + ' BPM' : null, model.tsig.num + '/' + model.tsig.den, model.tracks.filter((t) => t.kind !== 'ReturnTrack').length + ' tracks + ' + model.returns.length + ' returns', 'arrangement ~' + bars + ' bars', 'mode: ' + opts.mode + (sel ? ' (filtered)' : '')].filter(Boolean).join(' | '));
+    if (model.locators.length) push('Locators: ' + model.locators.map((l) => (l.name || '?') + '@' + posStr(model, l.time)).join(', '));
+    push('Legend: bars are 1-based, range = first-last bar; x.y = bar.beat; * = sparse clips inside the range; vol/pan/sends from mixer; SC<-track(tap) = sidechain input; raw=n = unmapped enum/value; omitted params = default/neutral; Spectrum analyzers hidden in summary');
+    const seenBlocks = {};
+    if (!sel && opts.includeArrangement && model.locators.length) {
+      const leaves = []; const walkL = (t, muted) => { const m = muted || t.mute; if (t.kind !== 'GroupTrack' && !m && t.clips && t.clips.length) leaves.push(t); t.children.forEach((c) => walkL(c, m)); };
+      model.roots.forEach((r) => walkL(r, false));
+      const locs = model.locators.slice().sort((x, y) => x.time - y.time);
+      const secs = [];
+      if (locs[0].time > 0.5) secs.push({ name: '(start)', a: 0, b: locs[0].time });
+      locs.forEach((l, i) => secs.push({ name: l.name || '?', a: l.time, b: i + 1 < locs.length ? locs[i + 1].time : Math.max(model.lengthBeats, l.time) }));
+      push('Sections (by locator; unmuted tracks with clips in range; +new / -gone vs previous section):');
+      let prev = null;
+      for (const sc of secs) {
+        if (sc.b - sc.a < 0.5) continue;
+        const act = leaves.filter((t) => t.clips.some((c) => !c.disabled && Math.min(c.end, sc.b) - Math.max(c.start, sc.a) > 0.5)).map((t) => t.name);
+        const bar = (x) => Math.floor(x / model.bpb + 1e-9) + 1;
+        let line = '  ' + sc.name + ' (bars ' + bar(sc.a) + '-' + (bar(sc.b - 0.01)) + ', ' + act.length + ' tracks): ';
+        if (prev) { const add = act.filter((n) => !prev.includes(n)), gone = prev.filter((n) => !act.includes(n)); line += (add.length ? '+' + add.join(', +') : '') + (add.length && gone.length ? ' | ' : '') + (gone.length ? '-' + gone.join(', -') : '') + (!add.length && !gone.length ? '(same)' : ''); }
+        else line += act.join(', ');
+        push(line); prev = act;
+      }
+    }
+    const hasSel = (t) => !sel || sel.has(t.id);
+    const subSel = (t) => hasSel(t) || t.children.some(subSel);
+    const emit = (tr, depth) => {
+      if (!subSel(tr)) return;
+      const ind = '  '.repeat(depth);
+      const full = hasSel(tr);
+      push(ind + trackLine(model, tr));
+      if (!full) { tr.children.forEach((c) => emit(c, depth + 1)); return; }
+      const ind2 = ind + '  ';
+      if (outline) {
+        const dn = (d) => (d.type === 'SpectrumAnalyzer' ? null : d.name + (d.on ? '' : '[off]') + (d.branches ? '(' + d.branches.map((b) => b.devices.map(dn).filter(Boolean).join(' > ')).join(' || ') + ')' : '') + (d.sc && d.sc.on && d.sc.src ? '<-' + d.sc.src : ''));
+        const names = tr.devices.map(dn).filter(Boolean);
+        if (names.length) push(ind2 + names.join(' > '));
+        if (opts.includeArrangement) trackArr(model, tr, opts, false, ind2, push);
+        tr.children.forEach((c) => emit(c, depth + 1));
+        return;
+      }
+      for (const d of tr.devices) devBlock(d, detail, ind2, push, seenBlocks, tr.name);
+      if (opts.includeArrangement) trackArr(model, tr, opts, detail, ind2, push);
+      trackAuto(model, tr, detail, ind2, push);
+      tr.children.forEach((c) => emit(c, depth + 1));
+    };
+    for (const r of model.roots) emit(r, 0);
+    if (model.returns.length) {
+      push('Returns:');
+      for (const r of model.returns) { if (sel && !sel.has(r.id)) continue; emit(r, 1); }
+    }
+    if (model.main && (!sel || sel.has('main'))) {
+      push('Main:');
+      const tr = model.main, ind = '  ';
+      push(ind + trackLine(model, tr));
+      for (const d of tr.devices) devBlock(d, detail, ind + '  ', push, seenBlocks, tr.name);
+      trackAuto(model, tr, detail, ind + '  ', push);
+    }
+    return L.join('\n');
+  }
+
+  // ---------------------------------------------------------------- diff (old -> new)
+  function flatTracks(model) {
+    const out = {}, cnt = {};
+    const add = (t, path) => {
+      const lines = [];
+      for (const d of t.devices) deviceLines(d, false, '', (x) => lines.push(x));
+      let k = t.name; cnt[k] = (cnt[k] || 0) + 1; if (cnt[k] > 1) k += ' #' + cnt[k];
+      out[k] = { head: trackLine(model, t), lines, clips: (t.clips || []).length, path };
+      (t.children || []).forEach((c) => add(c, path ? path + ' / ' + t.name : t.name));
+    };
+    model.roots.forEach((r) => add(r, ''));
+    model.returns.forEach((r) => add(r, 'Returns'));
+    if (model.main) add(model.main, '');
+    return out;
+  }
+  function buildDiff(oldM, newM, names) {
+    RAW = false;
+    const A = flatTracks(oldM), B = flatTracks(newM), L = [];
+    L.push('=== PROJECT DIFF (old -> new) ===');
+    L.push('old: ' + ((names && names[0]) || oldM.name || '?') + ' | new: ' + ((names && names[1]) || newM.name || '?') + ' | - = only in old, + = only in new; a changed setting shows as a -/+ pair');
+    if (oldM.tempo !== newM.tempo) L.push('tempo: ' + oldM.tempo + ' -> ' + newM.tempo);
+    const gone = Object.keys(A).filter((k) => !B[k]), added = Object.keys(B).filter((k) => !A[k]);
+    if (gone.length) L.push('- tracks removed: ' + gone.join(', '));
+    if (added.length) L.push('+ tracks added: ' + added.join(', '));
+    let changed = 0;
+    for (const k of Object.keys(B)) {
+      if (!A[k]) continue;
+      const a = A[k], b = B[k], out = [];
+      if (a.head !== b.head) { out.push('  - ' + a.head); out.push('  + ' + b.head); }
+      const bs = new Set(b.lines), as = new Set(a.lines);
+      const rem = a.lines.filter((x) => !bs.has(x)), ad = b.lines.filter((x) => !as.has(x));
+      rem.forEach((x) => out.push('  - ' + x.trim())); ad.forEach((x) => out.push('  + ' + x.trim()));
+      if (!rem.length && !ad.length && a.lines.join('\n') !== b.lines.join('\n')) out.push('  device order changed: ' + b.lines.map((x) => x.trim().split(/[:(]/)[0].trim()).join(' > '));
+      if (a.clips !== b.clips) out.push('  clips: ' + a.clips + ' -> ' + b.clips);
+      if (out.length) { changed++; L.push('[' + k + ']' + (b.path ? '  (' + b.path + ')' : '')); out.forEach((x) => L.push(x)); }
+    }
+    if (!changed && !gone.length && !added.length) L.push('(no differences found in tracks, devices, settings or clip counts)');
+    return L.join('\n');
+  }
+
+  // ---------------------------------------------------------------- UI
+  const state = { model: null, opts: { mode: 'summary', trackIds: null, includeMidi: false, includeArrangement: true }, sel: new Set(), ui: null };
+  function injectStyle() {
+    if (document.getElementById('als-style')) return;
+    const st = document.createElement('style');
+    st.id = 'als-style';
+    st.textContent = `.als-root .als-tree{max-height:420px;overflow:auto;font-size:13px}
+.als-row{display:flex;align-items:center;gap:6px;padding:2px 4px;border-radius:4px;cursor:pointer;white-space:nowrap}
+.als-row:hover{background:var(--panel2)}.als-row.act{background:var(--panel2);outline:1px solid var(--acc)}
+.als-tw{width:14px;display:inline-block;text-align:center;color:var(--muted)}
+.als-kids{margin-left:16px}.als-dev{margin:4px 0;padding:6px 8px;border:1px solid var(--line);border-radius:6px;background:var(--panel2)}
+.als-dev.off{opacity:.55}.als-dev h4{margin:0 0 3px;font-size:13px}.als-dev .mono{font-size:12px;white-space:pre-wrap;word-break:break-word}
+.als-sub{margin-left:14px;border-left:2px solid var(--line);padding-left:8px}
+.als-root canvas{width:100%;display:block;background:var(--panel2);border-radius:6px}
+.als-ctl{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin:8px 0}
+.als-tag{font-size:11px;color:var(--muted);margin-left:4px}`;
+    document.head.appendChild(st);
+  }
+  function h(tagName, cls, text) { const e = document.createElement(tagName); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; }
+  function currentOpts() {
+    const o = Object.assign({}, state.opts);
+    o.trackIds = state.sel.size ? Array.from(state.sel) : null;
+    return o;
+  }
+  function getReport() { if (!state.model) return ''; const r = buildReport(state.model, currentOpts()); return state.old ? buildDiff(state.old, state.model, [state.oldName, state.newName]) + '\n\n' + r : r; }
+
+  function renderDevUI(dev, host) {
+    const box = h('div', 'als-dev' + (dev.on ? '' : ' off'));
+    const hd = h('h4', '', dev.name + (dev.user && dev.user !== dev.name ? ' "' + dev.user + '"' : '') + (dev.on ? '' : ' [off]'));
+    if (dev.plugin) hd.appendChild(h('span', 'als-tag', dev.plugin.format));
+    box.appendChild(hd);
+    if (dev.branches) {
+      const named = (dev.macros || []).filter((m) => m.named);
+      if (named.length) box.appendChild(h('div', 'mono muted', 'macros: ' + named.map((m) => m.name + '=' + N(m.v, 1)).join(', ')));
+      for (const b of dev.branches) {
+        const ch = h('div', 'als-sub');
+        ch.appendChild(h('div', 'muted', 'chain' + (b.note ? ' [' + b.note + ']' : '') + (b.name ? ' "' + b.name + '"' : '') + (b.mute ? ' [muted]' : '') + (b.vol !== null && Math.abs(b.vol) > 0.05 ? ' vol ' + dbS(b.vol) : '')));
+        for (const d of b.devices) renderDevUI(d, ch);
+        box.appendChild(ch);
+      }
+    } else {
+      const lines = [];
+      deviceLines(dev, true, '', (s) => lines.push(s));
+      const body = h('div', 'mono', lines.join('\n'));
+      box.appendChild(body);
+    }
+    host.appendChild(box);
+  }
+
+  function drawArrangement(canvas, model) {
+    const cs = getComputedStyle(document.documentElement);
+    const col = (n) => cs.getPropertyValue(n).trim() || '#888';
+    const rows = [];
+    const walk = (t, d) => { rows.push({ t, d }); t.children.forEach((c) => walk(c, d + 1)); };
+    model.roots.forEach((r) => walk(r, 0));
+    const rh = 12, labelW = 140, top = 16;
+    const dpr = window.devicePixelRatio || 1;
+    const W = canvas.clientWidth || 800, H = top + rows.length * rh + 4;
+    canvas.width = W * dpr; canvas.height = H * dpr; canvas.style.height = H + 'px';
+    const g = canvas.getContext('2d');
+    g.scale(dpr, dpr);
+    g.clearRect(0, 0, W, H);
+    const total = Math.max(model.lengthBeats, 1);
+    const x = (b) => labelW + (b / total) * (W - labelW - 6);
+    g.font = '10px sans-serif'; g.textBaseline = 'middle';
+    // bar grid labels
+    g.fillStyle = col('--muted'); g.strokeStyle = col('--line');
+    const bars = total / model.bpb, step = Math.max(8, Math.pow(2, Math.ceil(Math.log2(bars / 12))));
+    for (let b = 0; b <= bars; b += step) { const xx = x(b * model.bpb); g.beginPath(); g.moveTo(xx, top - 4); g.lineTo(xx, H); g.globalAlpha = 0.4; g.stroke(); g.globalAlpha = 1; g.fillText(String(b + 1), xx + 2, 8); }
+    rows.forEach((r, i) => {
+      const y = top + i * rh;
+      g.fillStyle = col('--muted');
+      g.fillText(('  '.repeat(r.d) + r.t.name).slice(0, 26), 4, y + rh / 2);
+      g.fillStyle = r.t.kind === 'MidiTrack' ? col('--acc2') : col('--acc');
+      if (r.t.kind === 'GroupTrack') g.fillStyle = col('--line');
+      for (const c of r.t.clips) { g.globalAlpha = c.disabled ? 0.25 : 0.85; g.fillRect(x(c.start), y + 1, Math.max(1, x(c.end) - x(c.start)), rh - 2); }
+      g.globalAlpha = 1;
+    });
+    g.strokeStyle = col('--warn'); g.fillStyle = col('--warn');
+    for (const l of model.locators) { const xx = x(l.time); g.beginPath(); g.moveTo(xx, top - 4); g.lineTo(xx, H); g.stroke(); g.fillText(l.name.slice(0, 12), xx + 2, H - 6); }
+  }
+
+  function mount(el) {
+    injectStyle();
+    el.innerHTML = '';
+    const root = h('div', 'als-root'); el.appendChild(root);
+    const drop = h('div', 'drop'); drop.textContent = '.als dosyasını buraya bırak';
+    const inp = document.createElement('input'); inp.type = 'file'; inp.accept = '.als'; inp.style.display = 'none';
+    drop.appendChild(inp);
+    const status = h('div', 'muted'); status.style.marginTop = '6px';
+    root.appendChild(drop); root.appendChild(status);
+    const drop2 = h('div', 'drop'); drop2.textContent = 'Karşılaştırma (opsiyonel): eski sürümün .als dosyasını buraya bırak (ör. Backup klasöründen) → ne değişmiş'; drop2.style.padding = '12px';
+    const inp2 = document.createElement('input'); inp2.type = 'file'; inp2.accept = '.als'; inp2.style.display = 'none'; drop2.appendChild(inp2);
+    const diffPre = h('pre', 'rep'); diffPre.style.display = 'none'; diffPre.style.marginBottom = '14px';
+    root.appendChild(drop2); root.appendChild(diffPre);
+    const showDiff = () => { if (state.old && state.model) { diffPre.style.display = ''; diffPre.textContent = buildDiff(state.old, state.model, [state.oldName, state.newName]); } else diffPre.style.display = 'none'; if (state.ui) state.ui.refresh(); };
+    const loadOld = async (file) => { try { drop2.textContent = 'Eski sürüm okunuyor: ' + file.name + ' …'; drop2.appendChild(inp2); state.old = await parseFile(await file.arrayBuffer(), file.name); state.oldName = file.name; drop2.textContent = 'Eski sürüm: ' + file.name + ' (değiştirmek için tıkla/bırak)'; drop2.appendChild(inp2); showDiff(); } catch (e) { drop2.textContent = 'Eski sürüm okunamadı: ' + (e && e.message || e); drop2.appendChild(inp2); } };
+    drop2.addEventListener('click', () => inp2.click());
+    drop2.addEventListener('dragover', (e) => { e.preventDefault(); drop2.classList.add('over'); });
+    drop2.addEventListener('dragleave', () => drop2.classList.remove('over'));
+    drop2.addEventListener('drop', (e) => { e.preventDefault(); drop2.classList.remove('over'); if (e.dataTransfer.files[0]) loadOld(e.dataTransfer.files[0]); });
+    inp2.addEventListener('change', () => { if (inp2.files[0]) loadOld(inp2.files[0]); inp2.value = ''; });
+    state.showDiff = showDiff;
+    const main = h('div'); root.appendChild(main);
+    drop.addEventListener('click', () => inp.click());
+    drop.addEventListener('dragover', (e) => { e.preventDefault(); drop.classList.add('over'); });
+    drop.addEventListener('dragleave', () => drop.classList.remove('over'));
+    drop.addEventListener('drop', (e) => { e.preventDefault(); drop.classList.remove('over'); if (e.dataTransfer.files[0]) load(e.dataTransfer.files[0]); });
+    inp.addEventListener('change', () => { if (inp.files[0]) load(inp.files[0]); });
+
+    async function load(file) {
+      try {
+        status.textContent = 'Okunuyor: ' + file.name + ' …';
+        await new Promise((r) => setTimeout(r));
+        const buf = await file.arrayBuffer();
+        status.textContent = 'Çözülüyor ve ayrıştırılıyor …';
+        const model = await parseFile(buf, file.name); state.newName = file.name; setTimeout(() => state.showDiff && state.showDiff(), 50);
+        state.model = model; state.sel = new Set();
+        status.textContent = file.name + ' yüklendi.';
+        render(model);
+      } catch (err) { status.textContent = 'Hata: ' + (err && err.message ? err.message : err); }
+    }
+
+    function render(model) {
+      main.innerHTML = '';
+      const stats = h('div', 'card');
+      const bars = Math.ceil(model.lengthBeats / model.bpb);
+      stats.appendChild(h('div', '', `Live ${model.version} · ${N(model.tempo, 2)} BPM · ${model.tsig.num}/${model.tsig.den} · ${model.tracks.filter((t) => t.kind !== 'ReturnTrack').length} track · ${model.returns.length} return · ${model.deviceCount} device · ~${bars} bar · ${model.locators.length} locator`));
+      main.appendChild(stats);
+      // controls
+      const ctl = h('div', 'als-ctl card');
+      const sel = document.createElement('select');
+      [['outline', 'İskelet (sadece zincir sırası)'], ['summary', 'Özet (ayarlarla)'], ['detail', 'Detay']].forEach(([v, t]) => { const o = document.createElement('option'); o.value = v; o.textContent = t; sel.appendChild(o); });
+      const cb = (label, checked, fn) => { const l = h('label', 'row'); const c = document.createElement('input'); c.type = 'checkbox'; c.checked = checked; c.addEventListener('change', () => fn(c.checked)); l.appendChild(c); l.appendChild(h('span', '', label)); return l; };
+      ctl.appendChild(sel);
+      ctl.appendChild(cb('MIDI notaları', false, (v) => { state.opts.includeMidi = v; refresh(); }));
+      ctl.appendChild(cb('Ham parametreler (uzun)', false, (v) => { state.opts.rawParams = v; refresh(); }));
+      ctl.appendChild(cb('Aranjman', true, (v) => { state.opts.includeArrangement = v; refresh(); }));
+      const clr = h('button', 'btn sm', 'Seçimi temizle'); clr.addEventListener('click', () => { state.sel.clear(); boxes.forEach((b) => (b.checked = false)); refresh(); });
+      ctl.appendChild(clr);
+      const cp = h('button', 'btn sm', 'Kopyala'); cp.addEventListener('click', () => { const t = getReport(); if (navigator.clipboard) navigator.clipboard.writeText(t); cp.textContent = 'Kopyalandı'; setTimeout(() => (cp.textContent = 'Kopyala'), 1200); });
+      ctl.appendChild(cp);
+      sel.value = state.opts.mode;
+      sel.addEventListener('change', () => { state.opts.mode = sel.value; refresh(); });
+      main.appendChild(ctl);
+      main.appendChild(h('div', 'muted', 'Detay: seçili track/grupların (seçim yoksa hepsinin) tüm EQ bantları, clip clip aranjmanı ve otomasyonu. "Ham parametreler" her cihazın bütün iç parametrelerini de ekler, çok uzar.'));
+      // tree + chain
+      const grid = h('div', 'grid2'); grid.style.marginTop = '8px';
+      const treeCard = h('div', 'card'); const tree = h('div', 'als-tree'); treeCard.appendChild(h('h3', '', 'Track ağacı')); const flt = document.createElement('input'); flt.type = 'search'; flt.placeholder = 'Track ara…'; flt.style.cssText = 'width:100%;margin-bottom:8px'; treeCard.appendChild(flt); treeCard.appendChild(tree); const wraps = [];
+      const chainCard = h('div', 'card'); chainCard.appendChild(h('h3', '', 'Cihaz zinciri')); const chain = h('div'); chain.textContent = 'Bir track\'e tıkla.'; chain.className = 'muted'; chainCard.appendChild(chain);
+      grid.appendChild(treeCard); grid.appendChild(chainCard); main.appendChild(grid);
+      const boxes = [];
+      let active = null;
+      const showTrack = (tr, row) => {
+        if (active) active.classList.remove('act'); active = row; row.classList.add('act');
+        chain.className = ''; chain.innerHTML = '';
+        const cpy = h('button', 'btn sm', 'Bu track\'i kopyala (detay)'); cpy.style.cssText = 'float:right;margin-left:8px';
+        cpy.addEventListener('click', () => { const t = buildReport(model, { mode: 'detail', trackIds: [tr.id], includeMidi: state.opts.includeMidi, rawParams: state.opts.rawParams, includeArrangement: true }); if (globalThis.TT && TT.copy) TT.copy(t); });
+        if (tr.id !== undefined && tr.id !== null && tr !== model.main) chain.appendChild(cpy);
+        chain.appendChild(h('div', 'mono', trackLine(model, tr)));
+        if (!tr.devices.length) chain.appendChild(h('div', 'muted', '(cihaz yok)'));
+        for (const d of tr.devices) renderDevUI(d, chain);
+        const L = [];
+        if (state.opts.includeArrangement) trackArr(model, tr, state.opts, false, '', (s) => L.push(s));
+        trackAuto(model, tr, true, '', (s) => L.push(s));
+        if (L.length) chain.appendChild(h('pre', 'mono', L.join('\n')));
+      };
+      const mk = (tr, host) => {
+        const wrap = h('div');
+        const row = h('div', 'als-row');
+        const tw = h('span', 'als-tw', tr.children.length ? '▾' : '');
+        const c = document.createElement('input'); c.type = 'checkbox'; boxes.push(c);
+        c.addEventListener('click', (e) => e.stopPropagation());
+        c.addEventListener('change', () => { if (c.checked) state.sel.add(tr.id); else state.sel.delete(tr.id); refresh(); });
+        row.appendChild(tw); row.appendChild(c);
+        const k = { AudioTrack: 'A', MidiTrack: 'M', GroupTrack: 'G', ReturnTrack: 'R' }[tr.kind] || '';
+        row.appendChild(h('span', 'als-tag', k));
+        row.appendChild(h('span', '', tr.name + (tr.mute ? ' [muted]' : '')));
+        row.appendChild(h('span', 'als-tag', tr.devices.length ? tr.devices.length + ' dev' : ''));
+        wrap.appendChild(row);
+        const kids = h('div', 'als-kids'); wrap.appendChild(kids);
+        tw.addEventListener('click', (e) => { e.stopPropagation(); const hid = kids.style.display === 'none'; kids.style.display = hid ? '' : 'none'; tw.textContent = hid ? '▾' : '▸'; });
+        row.addEventListener('click', () => showTrack(tr, row));
+        wraps.push({ tr, wrap });
+        tr.children.forEach((ch) => mk(ch, kids));
+        host.appendChild(wrap);
+      };
+      model.roots.forEach((r) => mk(r, tree));
+      const hit = (t, q) => t.name.toLowerCase().includes(q) || t.devices.some((d) => (d.name + ' ' + (d.user || '')).toLowerCase().includes(q)) || t.children.some((c) => hit(c, q));
+      flt.addEventListener('input', () => { const q = flt.value.trim().toLowerCase(); for (const w of wraps) w.wrap.style.display = !q || hit(w.tr, q) ? '' : 'none'; });
+      if (model.returns.length) { tree.appendChild(h('div', 'muted', 'Returns')); model.returns.forEach((r) => mk(r, tree)); }
+      if (model.main) {
+        const row = h('div', 'als-row'); row.appendChild(h('span', '', 'Main'));
+        row.addEventListener('click', () => showTrack(model.main, row)); tree.appendChild(row);
+      }
+      // arrangement
+      const ac = h('div', 'card'); ac.style.marginTop = '8px'; ac.appendChild(h('h3', '', 'Aranjman özeti'));
+      const cv = document.createElement('canvas'); ac.appendChild(cv); main.appendChild(ac);
+      setTimeout(() => drawArrangement(cv, model), 0);
+      // report
+      const rc = h('div', 'card'); rc.style.marginTop = '8px';
+      const cnt = h('div', 'muted'); const pre = h('pre', 'rep');
+      rc.appendChild(h('h3', '', 'Rapor')); rc.appendChild(cnt); rc.appendChild(pre); main.appendChild(rc);
+      function refresh() { const t = getReport(); pre.textContent = t; cnt.textContent = t.length + ' karakter'; }
+      state.ui = { refresh };
+      refresh();
+    }
+  }
+
+  TT.als = { parseXml, parseFile, buildReport, buildDiff, mount, getReport, _fmt: { isLinRange, lin2db } };
+  if (typeof module !== 'undefined') module.exports = TT.als;
+})();
+</script>
+<script>/* wav.js — full-track audio analysis (loudness, true peak, bands, stereo, sections, reference compare).
+ * Pure core (Node-testable) + mount(el) UI. No judgments, only numbers. */
+(function () {
+  'use strict';
+  const TT = (globalThis.TT = globalThis.TT || {});
+
+  const BANDS = [
+    ['sub', 20, 60], ['bass', 60, 120], ['lowmid', 120, 300], ['mid', 300, 1000],
+    ['himid', 1000, 4000], ['pres', 4000, 8000], ['air', 8000, 20000],
+  ];
+  const BN = BANDS.map(b => b[0]);
+  const LOW_HZ = 120;
+  const FLOOR = -120;
+  const dbp = x => (x > 0 ? Math.max(FLOOR, 10 * Math.log10(x)) : FLOOR);   // power -> dB
+  const dba = x => (x > 0 ? Math.max(FLOOR, 20 * Math.log10(x)) : FLOOR);   // amplitude -> dB
+  const tick = () => new Promise(r => setTimeout(r));
+
+  // ---------- filters ----------
+  // BS.1770-4 K-weighting, coefficients derived for the actual sample rate (RBJ-style bilinear forms).
+  function kCoefs(fs) {
+    // stage 1: high shelf
+    let f0 = 1681.974450955533, G = 3.999843853973347, Q = 0.7071752369554196;
+    let K = Math.tan(Math.PI * f0 / fs);
+    const Vh = Math.pow(10, G / 20), Vb = Math.pow(Vh, 0.4996667741545416);
+    let a0 = 1 + K / Q + K * K;
+    const s = {
+      b0: (Vh + Vb * K / Q + K * K) / a0, b1: 2 * (K * K - Vh) / a0, b2: (Vh - Vb * K / Q + K * K) / a0,
+      a1: 2 * (K * K - 1) / a0, a2: (1 - K / Q + K * K) / a0,
+    };
+    // stage 2: RLB high-pass
+    f0 = 38.13547087602444; Q = 0.5003270373238773;
+    K = Math.tan(Math.PI * f0 / fs);
+    a0 = 1 + K / Q + K * K;
+    const h = { b0: 1, b1: -2, b2: 1, a1: 2 * (K * K - 1) / a0, a2: (1 - K / Q + K * K) / a0 };
+    return { s, h };
+  }
+  function lpCoefs(fc, Q, fs) {
+    const w = 2 * Math.PI * fc / fs, c = Math.cos(w), al = Math.sin(w) / (2 * Q), a0 = 1 + al;
+    return { b0: (1 - c) / 2 / a0, b1: (1 - c) / a0, b2: (1 - c) / 2 / a0, a1: -2 * c / a0, a2: (1 - al) / a0 };
+  }
+
+  // ---------- FFT ----------
+  const fftCache = {};
+  function fftPlan(n) {
+    if (fftCache[n]) return fftCache[n];
+    const bits = Math.log2(n) | 0, rev = new Uint32Array(n);
+    for (let i = 0; i < n; i++) { let r = 0; for (let b = 0; b < bits; b++) if (i & (1 << b)) r |= 1 << (bits - 1 - b); rev[i] = r; }
+    const cs = new Float64Array(n / 2), sn = new Float64Array(n / 2);
+    for (let i = 0; i < n / 2; i++) { cs[i] = Math.cos(2 * Math.PI * i / n); sn[i] = -Math.sin(2 * Math.PI * i / n); }
+    const win = new Float64Array(n);
+    for (let i = 0; i < n; i++) win[i] = 0.5 - 0.5 * Math.cos(2 * Math.PI * i / n);
+    return (fftCache[n] = { n, rev, cs, sn, win });
+  }
+  function fft(re, im, plan) {
+    const n = plan.n, rev = plan.rev, cs = plan.cs, sn = plan.sn;
+    for (let i = 0; i < n; i++) {
+      const j = rev[i];
+      if (j > i) { let t = re[i]; re[i] = re[j]; re[j] = t; t = im[i]; im[i] = im[j]; im[j] = t; }
+    }
+    for (let size = 2; size <= n; size <<= 1) {
+      const half = size >> 1, step = n / size;
+      for (let i = 0; i < n; i += size) {
+        for (let j = 0, k = 0; j < half; j++, k += step) {
+          const a = i + j, b = a + half;
+          const tr = re[b] * cs[k] - im[b] * sn[k], ti = re[b] * sn[k] + im[b] * cs[k];
+          re[b] = re[a] - tr; im[b] = im[a] - ti; re[a] += tr; im[a] += ti;
+        }
+      }
+    }
+  }
+  // Mean-square power per band, averaged over non-overlapping Hann windows in buf[0..N).
+  // Two real windows are packed into one complex FFT (re = window A, im = window B).
+  function bandPowers(buf, N, F, fs, ranges, re, im, plan, out) {
+    const nW = Math.floor(N / F), w = plan.win, sumW = F / 2, sc = 2 / (F * F * 0.375); // Hann: sum(w^2) = 0.375 F -> mean-square units
+    out.fill(0);
+    for (let wi = 0; wi < nW; wi += 2) {
+      const o0 = wi * F, two = wi + 1 < nW, o1 = (wi + 1) * F;
+      for (let n = 0; n < F; n++) { re[n] = buf[o0 + n] * w[n]; im[n] = two ? buf[o1 + n] * w[n] : 0; }
+      fft(re, im, plan);
+      for (let b = 0; b < ranges.length; b++) {
+        const k0 = ranges[b][0], k1 = ranges[b][1];
+        let pa = 0, pb = 0;
+        for (let k = k0; k <= k1; k++) {
+          const zr = re[k], zi = im[k], yr = re[F - k], yi = im[F - k];
+          const ar = (zr + yr) * 0.5, ai = (zi - yi) * 0.5;
+          pa += ar * ar + ai * ai;
+          if (two) { const br = (zi + yi) * 0.5, bi = (zr - yr) * 0.5; pb += br * br + bi * bi; }
+        }
+        out[b] += (pa + pb) * sc;
+      }
+    }
+    for (let b = 0; b < out.length; b++) out[b] /= nW;
+  }
+
+  // ---------- true peak ----------
+  // 4x oversampling: 3 interpolated phases (p/4, p=1..3) with 16-tap Hann-windowed sinc, DC-normalised.
+  // To save time, only inter-sample points between sample pairs where either sample is >= 0.4 * samplePeak
+  // are evaluated (an inter-sample over needs large neighbours). Documented approximation.
+  function tpTaps() {
+    const H = [];
+    for (let p = 1; p <= 3; p++) {
+      const t = p / 4, h = new Float64Array(16);
+      let sum = 0;
+      for (let k = -7; k <= 8; k++) {
+        const u = k - t, sinc = Math.sin(Math.PI * u) / (Math.PI * u), w = 0.5 * (1 + Math.cos(Math.PI * u / 8));
+        h[k + 7] = sinc * w; sum += h[k + 7];
+      }
+      for (let i = 0; i < 16; i++) h[i] /= sum;
+      H.push(h);
+    }
+    return H;
+  }
+  async function truePeak(chs, len, spk) {
+    if (spk <= 0) return 0;
+    const H = tpTaps(), thr = 0.4 * spk;
+    let best = spk, last = Date.now();
+    for (const x of chs) {
+      for (let i = 0; i < len - 1; i++) {
+        const a = x[i] < 0 ? -x[i] : x[i], b = x[i + 1] < 0 ? -x[i + 1] : x[i + 1];
+        if (a < thr && b < thr) continue;
+        const fast = i >= 7 && i + 8 < len;
+        for (let p = 0; p < 3; p++) {
+          const h = H[p];
+          let acc = 0;
+          if (fast) { for (let k = 0; k < 16; k++) acc += x[i - 7 + k] * h[k]; }
+          else { for (let k = 0; k < 16; k++) { const j = i - 7 + k; if (j >= 0 && j < len) acc += x[j] * h[k]; } }
+          if (acc < 0) acc = -acc;
+          if (acc > best) best = acc;
+        }
+        if ((i & 0xffff) === 0 && Date.now() - last > 40) { await tick(); last = Date.now(); }
+      }
+    }
+    return best;
+  }
+
+  // ---------- tempo ----------
+  function estimateBpm(env, rate, lo, hi) {
+    const n = env.length;
+    if (n < rate * 8) return { bpm: null, confidence: 0 };
+    const d = new Float64Array(n);
+    let mean = 0;
+    for (let i = 1; i < n; i++) { const v = env[i] - env[i - 1]; d[i] = v > 0 ? v : 0; mean += d[i]; }
+    mean /= n;
+    for (let i = 0; i < n; i++) d[i] -= mean;
+    const mults = [1, 2, 4, 8];
+    const maxLag = Math.ceil(8 * rate * 60 / lo) + 3;
+    const acf = new Float64Array(maxLag + 1);
+    for (let l = 0; l <= maxLag; l++) { let s = 0; for (let i = 0; i + l < n; i++) s += d[i] * d[i + l]; acf[l] = s * (n / (n - l)); }
+    if (!(acf[0] > 0)) return { bpm: null, confidence: 0 };
+    const at = (x) => { const i = Math.floor(x), f = x - i; return (acf[i] * (1 - f) + acf[i + 1] * f) / acf[0]; };
+    const score = bpm => { const L = rate * 60 / bpm; let s = 0; for (const m of mults) s += at(m * L); return s / mults.length; };
+    let best = -1, bb = null, sum = 0, cnt = 0;
+    for (let b = lo; b <= hi; b += 0.25) { const s = score(b); sum += s; cnt++; if (s > best) { best = s; bb = b; } }
+    let rb = bb, rbs = best;
+    for (let b = bb - 0.5; b <= bb + 0.5; b += 0.02) { const s = score(b); if (s > rbs) { rbs = s; rb = b; } }
+    const conf = Math.max(0, Math.min(1, rbs - sum / cnt));
+    return { bpm: Math.round(rb * 100) / 100, confidence: conf };
+  }
+
+  // ---------- analyze ----------
+  async function analyze(channels, fs, opts, onProgress) {
+    opts = opts || {};
+    const L = channels[0], R = channels.length > 1 ? channels[1] : channels[0];
+    const len = Math.min(L.length, R.length);
+    const N = Math.round(fs), SB = Math.round(fs * 0.1), subRate = fs / SB;
+    const F = opts.fftSize || 4096;
+    const nFrames = Math.floor(len / N);
+    const prog = f => { if (onProgress) onProgress(f); };
+
+    // sample peak
+    let spk = 0;
+    for (const x of (R === L ? [L] : [L, R])) for (let i = 0; i < len; i++) { const v = x[i] < 0 ? -x[i] : x[i]; if (v > spk) spk = v; }
+
+    const kc = kCoefs(fs);
+    const ks = kc.s, kh = kc.h;
+    const lp1 = lpCoefs(LOW_HZ, 0.5411961, fs), lp2 = lpCoefs(LOW_HZ, 1.3065630, fs);
+    const plan = fftPlan(F), re = new Float64Array(F), im = new Float64Array(F);
+    const ranges = BANDS.map(b => [
+      Math.max(1, Math.ceil(b[1] * F / fs)),
+      Math.min(F / 2 - 1, Math.ceil(b[2] * F / fs) - 1)]);
+    const bandOut = new Float64Array(BANDS.length), midBuf = new Float64Array(N);
+
+    const msub = new Float64Array(Math.floor(len / SB));
+    let nsub = 0, sbAcc = 0, sbN = 0;
+    const H = Math.max(1, Math.round(fs * 0.008)), envRate = fs / H;
+    const env = new Float32Array(Math.floor(len / H));
+    let ei = 0, envAcc = 0, envN = 0;
+
+    const fr = {
+      n: nFrames, rms: new Float32Array(nFrames), peak: new Float32Array(nFrames), crest: new Float32Array(nFrames),
+      lufsS: new Float32Array(nFrames), corr: new Float32Array(nFrames), sm: new Float32Array(nFrames),
+      smLow: new Float32Array(nFrames), lowCrest: new Float32Array(nFrames),
+      bands: BANDS.map(() => new Float32Array(nFrames)),
+    };
+    let totM = 0, totS = 0, totLM = 0, totLS = 0;
+
+    // filter states
+    let s1L = 0, s2L = 0, h1L = 0, h2L = 0, s1R = 0, s2R = 0, h1R = 0, h2R = 0;
+    let a1L = 0, a2L = 0, c1L = 0, c2L = 0, a1R = 0, a2R = 0, c1R = 0, c2R = 0;
+    const sb0 = ks.b0, sb1 = ks.b1, sb2 = ks.b2, sa1 = ks.a1, sa2 = ks.a2;
+    const hb0 = kh.b0, hb1 = kh.b1, hb2 = kh.b2, ha1 = kh.a1, ha2 = kh.a2;
+    const p0 = lp1.b0, p1 = lp1.b1, p2 = lp1.b2, pa1 = lp1.a1, pa2 = lp1.a2;
+    const q0 = lp2.b0, q1 = lp2.b1, q2 = lp2.b2, qa1 = lp2.a1, qa2 = lp2.a2;
+
+    const nChunks = Math.ceil(len / N);
+    let lastY = Date.now();
+    for (let f = 0; f < nChunks; f++) {
+      const p = f * N, cnt = Math.min(N, len - p);
+      let sLL = 0, sRR = 0, sLR = 0, sMM = 0, sSS = 0, pk = 0, lMM = 0, lSS = 0, lpk = 0;
+      for (let n = 0; n < cnt; n++) {
+        const l = L[p + n], r = R[p + n];
+        // K-weighting (2 stages) both channels
+        let y = sb0 * l + s1L; s1L = sb1 * l - sa1 * y + s2L; s2L = sb2 * l - sa2 * y;
+        let z = hb0 * y + h1L; h1L = hb1 * y - ha1 * z + h2L; h2L = hb2 * y - ha2 * z;
+        const kl = z;
+        y = sb0 * r + s1R; s1R = sb1 * r - sa1 * y + s2R; s2R = sb2 * r - sa2 * y;
+        z = hb0 * y + h1R; h1R = hb1 * y - ha1 * z + h2R; h2R = hb2 * y - ha2 * z;
+        sbAcc += kl * kl + z * z;
+        if (++sbN === SB) { msub[nsub++] = sbAcc / SB; sbAcc = 0; sbN = 0; }
+        // frame stats
+        const m = (l + r) * 0.5, s = (l - r) * 0.5;
+        midBuf[n] = m;
+        sLL += l * l; sRR += r * r; sLR += l * r; sMM += m * m; sSS += s * s;
+        const al = l < 0 ? -l : l, ar = r < 0 ? -r : r;
+        if (al > pk) pk = al; if (ar > pk) pk = ar;
+        // 4th-order low-pass (two biquads) on L and R
+        y = p0 * l + a1L; a1L = p1 * l - pa1 * y + a2L; a2L = p2 * l - pa2 * y;
+        z = q0 * y + c1L; c1L = q1 * y - qa1 * z + c2L; c2L = q2 * y - qa2 * z;
+        const ll = z;
+        y = p0 * r + a1R; a1R = p1 * r - pa1 * y + a2R; a2R = p2 * r - pa2 * y;
+        z = q0 * y + c1R; c1R = q1 * y - qa1 * z + c2R; c2R = q2 * y - qa2 * z;
+        const lm = (ll + z) * 0.5, ls = (ll - z) * 0.5;
+        lMM += lm * lm; lSS += ls * ls;
+        const alm = lm < 0 ? -lm : lm; if (alm > lpk) lpk = alm;
+        envAcc += lm * lm;
+        if (++envN === H) { if (ei < env.length) env[ei++] = Math.sqrt(envAcc / H); envAcc = 0; envN = 0; }
+      }
+      if (cnt === N) {
+        const rmsA = Math.sqrt((sLL + sRR) / (2 * N));
+        fr.rms[f] = dba(rmsA); fr.peak[f] = dba(pk); fr.crest[f] = fr.peak[f] - fr.rms[f];
+        const den = Math.sqrt(sLL * sRR);
+        fr.corr[f] = den > 0 ? sLR / den : 0;
+        fr.sm[f] = dbp(sSS / (sMM > 0 ? sMM : 1e-30));
+        if (!(sMM > 0)) fr.sm[f] = FLOOR;
+        fr.smLow[f] = lMM > 0 ? dbp(lSS / lMM) : FLOOR;
+        fr.lowCrest[f] = lMM > 0 ? dba(lpk) - dba(Math.sqrt(lMM / N)) : 0;
+        totM += sMM; totS += sSS; totLM += lMM; totLS += lSS;
+        bandPowers(midBuf, N, F, fs, ranges, re, im, plan, bandOut);
+        for (let b = 0; b < BANDS.length; b++) fr.bands[b][f] = dbp(bandOut[b]);
+      } else {
+        totM += sMM; totS += sSS; totLM += lMM; totLS += lSS;
+      }
+      if (Date.now() - lastY > 40) { prog(0.85 * (f + 1) / nChunks); await tick(); lastY = Date.now(); }
+    }
+
+    // loudness from 100 ms sub-blocks
+    const P = new Float64Array(nsub + 1);
+    for (let i = 0; i < nsub; i++) P[i + 1] = P[i] + msub[i];
+    const LK = -0.691, absThr = Math.pow(10, (-70 - LK) / 10);
+    const lufsOf = e => (e > 0 ? LK + 10 * Math.log10(e) : -Infinity);
+    let mMax = -Infinity, gSum = 0, gN = 0;
+    const zs = [];
+    for (let j = 0; j + 4 <= nsub; j++) {
+      const z = (P[j + 4] - P[j]) / 4;
+      if (z > 0 && lufsOf(z) > mMax) mMax = lufsOf(z);
+      zs.push(z);
+    }
+    for (const z of zs) if (z > absThr) { gSum += z; gN++; }
+    let integrated = -Infinity;
+    if (gN) {
+      const relThr = (gSum / gN) * 0.1;
+      let s2 = 0, n2 = 0;
+      for (const z of zs) if (z > absThr && z > relThr) { s2 += z; n2++; }
+      if (n2) integrated = lufsOf(s2 / n2);
+    }
+    // short-term series: 3 s window, 1 s hop
+    const stT = [], stV = [];
+    for (let j = 0; j + 30 <= nsub; j += 10) { stT.push((j + 30) / subRate); stV.push(lufsOf((P[j + 30] - P[j]) / 30)); }
+    let maxShort = stV.length ? Math.max(...stV) : -Infinity;
+    // LRA (EBU Tech 3342): abs gate -70, rel gate -20 LU, 10th..95th percentile
+    let lra = 0;
+    {
+      const e = stV.filter(v => v > -70).map(v => Math.pow(10, (v - LK) / 10));
+      if (e.length > 1) {
+        const rel = lufsOf(e.reduce((a, b) => a + b, 0) / e.length) - 20;
+        const v = stV.filter(x => x > -70 && x > rel).sort((a, b) => a - b);
+        if (v.length > 1) lra = pct(v, 0.95) - pct(v, 0.10);
+      }
+    }
+    // per-frame centred short-term LUFS (3 s window centred on frame, clipped at the edges)
+    for (let i = 0; i < nFrames; i++) {
+      const c = (i + 0.5) * subRate;
+      const j0 = Math.max(0, Math.round(c - 15)), j1 = Math.min(nsub, Math.round(c + 15));
+      fr.lufsS[i] = j1 > j0 ? lufsOf((P[j1] - P[j0]) / (j1 - j0)) : -Infinity;
+      if (!isFinite(fr.lufsS[i])) fr.lufsS[i] = FLOOR;
+    }
+    prog(0.9);
+    const tp = await truePeak(R === L ? [L] : [L, R], len, spk);
+    prog(0.97);
+    await tick();
+    let tempo = { bpm: null, confidence: 0 };
+    if (opts.bpm > 0) tempo = { bpm: +opts.bpm, confidence: 1 };
+    else { try { tempo = estimateBpm(env.subarray(0, ei), envRate, opts.bpmMin || 120, opts.bpmMax || 170); } catch (e) { /* ignore */ } }
+    prog(1);
+
+    return {
+      fs, duration: len / fs, length: len, channels: channels.length >= 2 ? 2 : 1,
+      integrated, lra, maxShort, maxMomentary: mMax,
+      samplePeak: dba(spk), truePeak: dba(tp),
+      stSeries: { t: Float32Array.from(stT), v: Float32Array.from(stV) },
+      sub: msub.subarray(0, nsub), subRate, frames: fr, bandNames: BN, bandEdges: BANDS.map(b => [b[1], b[2]]),
+      sideMid: totM > 0 ? dbp(totS / totM) : FLOOR, sideMidLow: totLM > 0 ? dbp(totLS / totLM) : FLOOR,
+      bpm: tempo.bpm, bpmConfidence: tempo.confidence, bpmSource: opts.bpm > 0 ? 'manual' : 'auto',
+    };
+  }
+  function pct(sorted, p) {
+    const x = p * (sorted.length - 1), i = Math.floor(x), f = x - i;
+    return sorted[i] * (1 - f) + (sorted[Math.min(i + 1, sorted.length - 1)]) * f;
+  }
+
+  // ---------- stats over time ranges ----------
+  // ranges: [[startSec,endSec],...]. Frame i belongs to a range when its centre (i+0.5) is inside.
+  function statsFor(res, ranges) {
+    const F = res.frames;
+    let n = 0, rms = 0, peak = 0, peakMax = FLOOR, crest = 0, lowCrest = 0, corr = 0, sm = 0, smLow = 0, dur = 0;
+    const bp = new Float64Array(BN.length);
+    let subSum = 0, subN = 0;
+    for (const [s, e] of ranges) {
+      const i0 = Math.max(0, Math.ceil(s - 0.5)), i1 = Math.min(F.n, Math.ceil(e - 0.5));
+      for (let i = i0; i < i1; i++) {
+        n++; rms += F.rms[i]; peak += F.peak[i]; if (F.peak[i] > peakMax) peakMax = F.peak[i];
+        crest += F.crest[i]; lowCrest += F.lowCrest[i]; corr += F.corr[i]; sm += F.sm[i]; smLow += F.smLow[i];
+        for (let b = 0; b < BN.length; b++) bp[b] += Math.pow(10, F.bands[b][i] / 10);
+      }
+      const j0 = Math.max(0, Math.round(s * res.subRate)), j1 = Math.min(res.sub.length, Math.round(e * res.subRate));
+      for (let j = j0; j < j1; j++) subSum += res.sub[j];
+      subN += Math.max(0, j1 - j0); dur += Math.max(0, e - s);
+    }
+    if (!n) return null;
+    let tot = 0;
+    for (let b = 0; b < BN.length; b++) { bp[b] /= n; tot += bp[b]; }
+    const bands = {}, bandsN = {};
+    for (let b = 0; b < BN.length; b++) { bands[BN[b]] = dbp(bp[b]); bandsN[BN[b]] = dbp(bp[b] / tot); }
+    return {
+      dur, frames: n, lufs: subN ? (subSum > 0 ? -0.691 + 10 * Math.log10(subSum / subN) : -Infinity) : NaN,
+      rms: rms / n, peak: peak / n, peakMax, crest: crest / n, lowCrest: lowCrest / n, corr: corr / n,
+      sm: sm / n, smLow: smLow / n, total: dbp(tot), bands, bandsN,
+    };
+  }
+
+  // ---------- segment ----------
+  function segment(res, opts) {
+    opts = opts || {};
+    const F = res.frames, n = F.n, dur = res.duration;
+    const minLen = opts.minLen || 8;
+    let bpm = opts.bpm || null;
+    if (!bpm && res.bpm && (res.bpmSource === 'manual' || res.bpmConfidence >= (opts.minConf || 0.1))) bpm = res.bpm;
+    const mk = (a, b, kind) => ({ start: a, end: b, kind });
+    const whole = () => [{ start: 0, end: dur, kind: 'high', bars: bpm ? Math.round(dur / (240 / bpm) * 10) / 10 : null, stats: statsFor(res, [[0, dur]]) }];
+    if (n < 2) return whole();
+    // smooth (moving average in dB, default 3 frames)
+    const sw = opts.smooth || 3, x = new Float64Array(n);
+    for (let i = 0; i < n; i++) {
+      let s = 0, c = 0;
+      for (let k = i - (sw >> 1); k <= i + (sw >> 1); k++) if (k >= 0 && k < n) { s += Math.max(F.lufsS[k], -70); c++; }
+      x[i] = s / c;
+    }
+    const sorted = Array.from(x).filter(v => v > -69.9).sort((a, b) => a - b);
+    if (!sorted.length) return whole();
+    const p10 = pct(sorted, 0.10), p90 = pct(sorted, 0.90), range = p90 - p10;
+    if (range < 3) return whole();
+    const hiT = p90 - 0.25 * range, loT = p10 + 0.25 * range;
+    let runs = [];
+    for (let i = 0; i < n; i++) {
+      const k = x[i] >= hiT ? 'high' : (x[i] <= loT ? 'low' : 'mid');
+      if (runs.length && runs[runs.length - 1].k === k) runs[runs.length - 1].b = i + 1;
+      else runs.push({ k, a: i, b: i + 1 });
+    }
+    for (;;) {
+      if (runs.length < 2) break;
+      let mi = -1, ml = Infinity;
+      runs.forEach((r, i) => { const l = r.b - r.a; if (l < minLen && l < ml) { ml = l; mi = i; } });
+      if (mi < 0) break;
+      let t;
+      if (mi === 0) t = 1; else if (mi === runs.length - 1) t = mi - 1;
+      else t = (runs[mi - 1].b - runs[mi - 1].a) >= (runs[mi + 1].b - runs[mi + 1].a) ? mi - 1 : mi + 1;
+      const tr = runs[t], r = runs[mi];
+      tr.a = Math.min(tr.a, r.a); tr.b = Math.max(tr.b, r.b);
+      runs.splice(mi, 1);
+      const out = [];
+      for (const q of runs) { if (out.length && out[out.length - 1].k === q.k) out[out.length - 1].b = q.b; else out.push(q); }
+      runs = out;
+    }
+    // refine each run boundary with a 100 ms step detector on sub-block dB (undoes the 3 s window smear)
+    const sdb = Array.from(res.sub, v => Math.max(-100, dbp(v)));
+    const W2 = Math.round(2 * res.subRate), R5 = Math.round(5 * res.subRate);
+    const refined = runs.map(r => r.b);
+    for (let i = 0; i < runs.length - 1; i++) {
+      const c = Math.round(runs[i].b * res.subRate);
+      let bestJ = c, bestV = -1;
+      for (let j = Math.max(W2, c - R5); j <= Math.min(sdb.length - W2, c + R5); j++) {
+        let a = 0, b = 0;
+        for (let k = 1; k <= W2; k++) { a += sdb[j - k]; b += sdb[j + k - 1]; }
+        const v = Math.abs(a - b);
+        if (v > bestV) { bestV = v; bestJ = j; }
+      }
+      refined[i] = bestJ / res.subRate;
+    }
+    runs.forEach((r, i) => { r.t = refined[i]; });
+    // boundaries in seconds, optionally snapped to bars (grid origin = opts.offset||0)
+    const bar = bpm ? 240 / bpm : 0, off = opts.offset || 0;
+    let secs = [], prev = 0;
+    runs.forEach((r, i) => {
+      let end = i === runs.length - 1 ? dur : r.t;
+      if (bar && i < runs.length - 1) end = Math.round((end - off) / bar) * bar + off;
+      if (i < runs.length - 1 && (end <= prev + 1e-6 || end >= dur - 1e-6)) return;
+      secs.push(mk(prev, end, r.k)); prev = end;
+    });
+    if (!secs.length) return whole();
+    secs.forEach(s => { s.bars = bar ? Math.round((s.end - s.start) / bar * 10) / 10 : null; s.stats = statsFor(res, [[s.start, s.end]]); });
+    return secs;
+  }
+  function secsOf(res) { if (!res._secs) Object.defineProperty(res, '_secs', { value: segment(res), writable: true, enumerable: false }); return res._secs; }
+
+  // ---------- compare ----------
+  const DIFF_KEYS = ['lufs', 'rms', 'crest', 'lowCrest', 'corr', 'sm', 'smLow'];
+  function compare(A, B) {
+    const out = {};
+    const sa = secsOf(A), sb = secsOf(B);
+    const sel = (secs, kind) => secs.filter(s => !kind || s.kind === kind).map(s => [s.start, s.end]);
+    for (const kind of [null, 'high', 'mid', 'low']) {
+      const key = kind || 'all';
+      const ra = sel(sa, kind), rb = sel(sb, kind);
+      if (!ra.length || !rb.length) { out[key] = null; continue; }
+      const a = statsFor(A, ra), b = statsFor(B, rb);
+      if (!a || !b) { out[key] = null; continue; }
+      const diff = {};
+      for (const k of DIFF_KEYS) diff[k] = a[k] - b[k];
+      diff.bands = {}; diff.bandsN = {};
+      for (const nme of BN) { diff.bands[nme] = a.bands[nme] - b.bands[nme]; diff.bandsN[nme] = a.bandsN[nme] - b.bandsN[nme]; }
+      out[key] = { a, b, diff };
+    }
+    return out;
+  }
+
+  // ---------- report ----------
+  const f1 = (x, d) => (x == null || !isFinite(x) ? '-inf' : x.toFixed(d == null ? 1 : d));
+  const sg = (x, d) => (x == null || !isFinite(x) ? 'n/a' : (x >= 0 ? '+' : '') + x.toFixed(d == null ? 1 : d));
+  const mmss = t => { const m = Math.floor(t / 60), s = Math.round(t - m * 60); return m + ':' + (s < 10 ? '0' : '') + (s === 60 ? '00' : s); };
+  const pad = (s, n) => String(s).padEnd(n);
+  const lpad = (s, n) => String(s).padStart(n);
+
+  function limitSections(res, secs, max) {
+    let s = secs.map(x => ({ ...x }));
+    while (s.length > max) {
+      let mi = 0, ml = Infinity;
+      s.forEach((x, i) => { const l = x.end - x.start; if (l < ml) { ml = l; mi = i; } });
+      let t;
+      if (mi === 0) t = 1; else if (mi === s.length - 1) t = mi - 1;
+      else {
+        const lp = s[mi - 1], rn = s[mi + 1];
+        if (lp.kind === s[mi].kind) t = mi - 1; else if (rn.kind === s[mi].kind) t = mi + 1;
+        else t = (lp.end - lp.start) >= (rn.end - rn.start) ? mi - 1 : mi + 1;
+      }
+      const a = Math.min(t, mi), b = Math.max(t, mi);
+      const kind = s[t].kind;
+      const m = { start: s[a].start, end: s[b].end, kind };
+      const bar = (s[a].bars != null && s[a].end > s[a].start) ? (s[a].end - s[a].start) / s[a].bars : 0;
+      m.bars = bar ? Math.round((m.end - m.start) / bar * 10) / 10 : null;
+      m.stats = statsFor(res, [[m.start, m.end]]);
+      s.splice(a, 2, m);
+    }
+    return s;
+  }
+
+  function trackLines(res, tag) {
+    const bp = res.bpm ? f1(res.bpm, 1) + ' (conf ' + f1(res.bpmConfidence, 2) + ', ' + res.bpmSource + ')' : 'n/a';
+    return [
+      tag + ': dur ' + mmss(res.duration) + ' (' + f1(res.duration, 0) + ' s) | ' + res.fs + ' Hz | ' + res.channels + 'ch',
+      '  integrated ' + f1(res.integrated) + ' LUFS | max short-term ' + f1(res.maxShort) + ' | max momentary ' + f1(res.maxMomentary) +
+      ' | LRA ' + f1(res.lra) + ' LU',
+      '  sample peak ' + f1(res.samplePeak, 2) + ' dBFS | true peak ' + f1(res.truePeak, 2) + ' dBTP | BPM ' + bp,
+      '  overall S/M ' + f1(res.sideMid) + ' dB | S/M <120Hz ' + f1(res.sideMidLow) + ' dB',
+    ];
+  }
+  function sectionTable(res, tag, max) {
+    const secs = limitSections(res, secsOf(res), max);
+    const lines = [tag + ' sections (kind = energy level only; crest/lowCrest dB; corr; S/M dB, low = <120Hz):'];
+    lines.push(pad('#', 3) + pad('time', 11) + pad('bars', 6) + pad('kind', 5) + lpad('LUFS', 7) + lpad('crest', 7) + lpad('lowCr', 7) + lpad('corr', 7) + lpad('S/M', 8) + lpad('lowS/M', 8));
+    secs.forEach((s, i) => {
+      const st = s.stats;
+      lines.push(pad(i + 1, 3) + pad(mmss(s.start) + '-' + mmss(s.end), 11) + pad(s.bars != null ? f1(s.bars, 1) : '-', 6) + pad(s.kind, 5) +
+        lpad(f1(st.lufs), 7) + lpad(f1(st.crest), 7) + lpad(f1(st.lowCrest), 7) + lpad(f1(st.corr, 2), 7) + lpad(f1(st.sm), 8) + lpad(f1(st.smLow), 8));
+    });
+    return lines;
+  }
+  function highRanges(res) { const r = secsOf(res).filter(s => s.kind === 'high').map(s => [s.start, s.end]); return r; }
+
+  function buildReport(A, B, names) {
+    let na = 'mine', nb = 'ref';
+    if (Array.isArray(names)) { na = names[0] || na; nb = names[1] || nb; } else if (names) { na = names.a || na; nb = names.b || nb; }
+    const out = ['=== WAV ANALYSIS ==='];
+    out.push(...trackLines(A, 'A(' + na + ')'));
+    if (B) out.push(...trackLines(B, 'B(' + nb + ')'));
+    out.push('');
+    out.push(...sectionTable(A, 'A', 16));
+    if (B) { out.push(''); out.push(...sectionTable(B, 'B', 12)); }
+    // band balance
+    out.push('');
+    out.push('Band balance, dB relative to own total energy in same sections (abs mean-square dB in brackets, high only):');
+    const sets = [['A all', A, [[0, A.duration]]], ['A high', A, highRanges(A)]];
+    if (B) sets.push(['B all', B, [[0, B.duration]]], ['B high', B, highRanges(B)]);
+    const st = sets.map(s => (s[2].length ? statsFor(s[1], s[2]) : null));
+    out.push(pad('band', 8) + sets.map((s, i) => lpad(s[0], 8)).join('') + '   abs(A high)' + (B ? ' abs(B high)' : ''));
+    BANDS.forEach(b => {
+      let row = pad(b[0], 8) + st.map(s => lpad(s ? f1(s.bandsN[b[0]]) : '-', 8)).join('');
+      row += lpad(st[1] ? f1(st[1].bands[b[0]]) : '-', 13);
+      if (B) row += lpad(st[3] ? f1(st[3].bands[b[0]]) : '-', 13);
+      out.push(row);
+    });
+    if (B) {
+      const cmp = compare(A, B);
+      out.push('');
+      out.push('Difference (A - B), whole track | high sections:');
+      const cols = [cmp.all, cmp.high];
+      const g = (c, k) => (c ? sg(c.diff[k]) : 'n/a');
+      out.push(pad('metric', 12) + lpad('all', 8) + lpad('high', 8));
+      const labels = { lufs: 'LUFS', rms: 'RMS dB', crest: 'crest', lowCrest: 'low crest', corr: 'corr', sm: 'S/M', smLow: 'low S/M' };
+      DIFF_KEYS.forEach(k => out.push(pad(labels[k], 12) + cols.map(c => lpad(k === 'corr' ? (c ? sg(c.diff[k], 2) : 'n/a') : g(c, k), 8)).join('')));
+      BN.forEach(b => out.push(pad(b + ' (norm)', 12) + cols.map(c => lpad(c ? sg(c.diff.bandsN[b]) : 'n/a', 8)).join('')));
+      BN.forEach(b => out.push(pad(b + ' (abs)', 12) + cols.map(c => lpad(c ? sg(c.diff.bands[b]) : 'n/a', 8)).join('')));
+    }
+    return out.join('\n');
+  }
+
+  // ---------- UI ----------
+  function mount(el) {
+    const state = { A: null, B: null, nameA: '', nameB: '', band: 'high' };
+    const css = document.createElement('style');
+    css.textContent = '.wav-cards{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}.wav-c{background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:8px 12px;min-width:110px}' +
+      '.wav-c b{display:block;font-size:18px}.wav-c span{font-size:11px;color:var(--muted)}.wav-cv{width:100%;display:block}.wav-st{margin:6px 0;color:var(--muted);font-size:12px}' +
+      '.wav-leg{font-size:12px;color:var(--muted);margin:2px 0}.wav-leg i{display:inline-block;width:10px;height:10px;margin:0 4px 0 10px;border-radius:2px}';
+    el.appendChild(css);
+    const root = document.createElement('div');
+    root.innerHTML =
+      '<div class="grid2"><div class="drop" data-w="A"><b>Parçan</b><div class="muted">WAV / mp3 / flac sürükle veya tıkla</div><div class="wav-st" data-st="A"></div><input type="file" accept="audio/*,.wav,.mp3,.flac" hidden></div>' +
+      '<div class="drop" data-w="B"><b>Referans (opsiyonel)</b><div class="muted">WAV / mp3 / flac sürükle veya tıkla</div><div class="wav-st" data-st="B"></div><input type="file" accept="audio/*,.wav,.mp3,.flac" hidden></div></div>' +
+      '<div class="row" style="margin:8px 0;align-items:center"><label class="muted">BPM (boş = otomatik, parçan için)</label><input type="number" class="wav-bpm" min="60" max="300" step="0.1" style="width:90px"></div>' +
+      '<div class="wav-out"></div>';
+    el.appendChild(root);
+    const out = root.querySelector('.wav-out');
+    const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+    const css$ = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim() || '#888';
+    const bpmIn = root.querySelector('.wav-bpm');
+
+    async function load(which, file) {
+      const st = root.querySelector('[data-st=' + which + ']');
+      try {
+        st.textContent = 'Okunuyor: ' + file.name;
+        const buf = await file.arrayBuffer();
+        st.textContent = 'Decode ediliyor...';
+        const ctx = new (window.AudioContext || window.webkitAudioContext)();
+        const ab = await ctx.decodeAudioData(buf);
+        try { ctx.close(); } catch (e) { /* ignore */ }
+        const chs = [ab.getChannelData(0)];
+        if (ab.numberOfChannels > 1) chs.push(ab.getChannelData(1));
+        const bpmV = which === 'A' && parseFloat(bpmIn.value) > 0 ? parseFloat(bpmIn.value) : 0;
+        const res = await analyze(chs, ab.sampleRate, { bpm: bpmV }, f => { st.textContent = 'Analiz: %' + Math.round(f * 100); });
+        state[which] = res; state['name' + which] = file.name;
+        st.textContent = file.name + ' (' + mmss(res.duration) + ', ' + res.fs + ' Hz, ' + res.channels + 'ch)';
+        render();
+      } catch (e) { st.textContent = 'Hata: ' + (e && e.message || e); }
+    }
+    root.querySelectorAll('.drop').forEach(d => {
+      const inp = d.querySelector('input'), w = d.dataset.w;
+      d.addEventListener('click', e => { if (e.target !== inp) inp.click(); });
+      inp.addEventListener('change', () => { if (inp.files[0]) load(w, inp.files[0]); inp.value = ''; });
+      d.addEventListener('dragover', e => { e.preventDefault(); d.classList.add('over'); });
+      d.addEventListener('dragleave', () => d.classList.remove('over'));
+      d.addEventListener('drop', e => { e.preventDefault(); d.classList.remove('over'); const f = e.dataTransfer.files[0]; if (f) load(w, f); });
+    });
+    bpmIn.addEventListener('change', () => {
+      if (!state.A) return;
+      const v = parseFloat(bpmIn.value);
+      if (v > 0) { state.A.bpm = v; state.A.bpmSource = 'manual'; state.A.bpmConfidence = 1; }
+      state.A._secs = null; render();
+    });
+
+    function canvas(h) {
+      const c = document.createElement('canvas'); c.className = 'wav-cv'; c.style.height = h + 'px';
+      return c;
+    }
+    function prep(c) {
+      const dpr = window.devicePixelRatio || 1, w = c.clientWidth || 800, h = parseInt(c.style.height, 10);
+      c.width = Math.round(w * dpr); c.height = Math.round(h * dpr);
+      const g = c.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, h);
+      g.font = '11px sans-serif';
+      return { g, w, h };
+    }
+    // generic timeline: series [{res,vals(frame array),color,dash}], shading from sections
+    function timeline(c, series, o) {
+      const { g, w, h } = prep(c);
+      const padL = 40, padR = 8, padT = 6, padB = 18;
+      const tmax = Math.max(...series.map(s => s.res.duration));
+      let ymin = o.ymin, ymax = o.ymax;
+      if (ymin == null) {
+        let lo = Infinity, hi = -Infinity;
+        series.forEach(s => { for (const v of s.vals) if (v > o.floor) { if (v < lo) lo = v; if (v > hi) hi = v; } });
+        if (!isFinite(lo)) { lo = -40; hi = 0; }
+        ymin = Math.floor(lo - 2); ymax = Math.ceil(hi + 1);
+      }
+      const X = t => padL + (w - padL - padR) * t / tmax, Y = v => padT + (h - padT - padB) * (1 - (v - ymin) / (ymax - ymin));
+      const alpha = { high: 0.16, mid: 0.07, low: 0.02 };
+      series.forEach((s, si) => {
+        if (!o.shade) return;
+        secsOf(s.res).forEach(sec => { g.globalAlpha = alpha[sec.kind] * (si ? 0.6 : 1); g.fillStyle = s.color; g.fillRect(X(sec.start), padT, X(sec.end) - X(sec.start), h - padT - padB); });
+      });
+      g.globalAlpha = 1; g.strokeStyle = css$('--line'); g.fillStyle = css$('--muted'); g.lineWidth = 1;
+      for (let i = 0; i <= 4; i++) {
+        const v = ymin + (ymax - ymin) * i / 4, y = Y(v);
+        g.beginPath(); g.moveTo(padL, y); g.lineTo(w - padR, y); g.stroke(); g.fillText(v.toFixed(o.dec == null ? 0 : o.dec), 2, y + 4);
+      }
+      const step = tmax > 300 ? 60 : tmax > 120 ? 30 : 10;
+      for (let t = 0; t <= tmax; t += step) g.fillText(mmss(t), X(t) - 8, h - 4);
+      series.forEach(s => {
+        g.strokeStyle = s.color; g.lineWidth = 1.5; g.setLineDash(s.dash || []); g.beginPath();
+        let first = true;
+        for (let i = 0; i < s.vals.length; i++) {
+          const v = Math.max(ymin, Math.min(ymax, s.vals[i]));
+          const x = X(i + 0.5), y = Y(v);
+          if (first) { g.moveTo(x, y); first = false; } else g.lineTo(x, y);
+        }
+        g.stroke(); g.setLineDash([]);
+      });
+    }
+    function bars(c, a, b, labelA, labelB) {
+      const { g, w, h } = prep(c);
+      const padL = 40, padB = 18, padT = 6;
+      let lo = Infinity, hi = -Infinity;
+      [a, b].forEach(s => { if (s) BN.forEach(n => { lo = Math.min(lo, s[n]); hi = Math.max(hi, s[n]); }); });
+      lo = Math.floor(lo - 3); hi = Math.ceil(hi + 2);
+      const Y = v => padT + (h - padT - padB) * (1 - (v - lo) / (hi - lo));
+      g.strokeStyle = css$('--line'); g.fillStyle = css$('--muted');
+      for (let i = 0; i <= 4; i++) { const v = lo + (hi - lo) * i / 4, y = Y(v); g.beginPath(); g.moveTo(padL, y); g.lineTo(w - 8, y); g.stroke(); g.fillText(v.toFixed(0), 2, y + 4); }
+      const gw = (w - padL - 8) / BN.length;
+      BN.forEach((n, i) => {
+        const x0 = padL + gw * i + gw * 0.15, bw = gw * 0.7 / (b ? 2 : 1);
+        [[a, css$('--acc')], [b, css$('--acc2')]].forEach(([s, col], k) => {
+          if (!s) return;
+          g.fillStyle = col; const y = Y(s[n]), yb = Y(lo);
+          g.fillRect(x0 + k * bw, y, bw - 2, yb - y);
+        });
+        g.fillStyle = css$('--muted'); g.fillText(n, padL + gw * i + gw * 0.2, h - 4);
+      });
+    }
+    function tbl(head, rows) {
+      return '<table class="t"><tr>' + head.map(x => '<th>' + x + '</th>').join('') + '</tr>' + rows.map(r => '<tr>' + r.map(x => '<td class="mono">' + x + '</td>').join('') + '</tr>').join('') + '</table>';
+    }
+    function cards(res, tag) {
+      const cs = [['Integrated', f1(res.integrated) + ' LUFS'], ['Max short-term', f1(res.maxShort) + ' LUFS'], ['True peak', f1(res.truePeak, 2) + ' dBTP'],
+        ['LRA', f1(res.lra) + ' LU'], ['BPM', res.bpm ? f1(res.bpm, 1) + (res.bpmSource === 'auto' ? ' (~' + f1(res.bpmConfidence, 2) + ')' : '') : 'n/a']];
+      return '<div class="wav-cards">' + '<div class="wav-c"><b>' + tag + '</b><span>' + esc(tag === 'A' ? state.nameA : state.nameB) + '</span></div>' +
+        cs.map(c => '<div class="wav-c"><b>' + c[1] + '</b><span>' + c[0] + '</span></div>').join('') + '</div>';
+    }
+    function secTable(res) {
+      return tbl(['#', 'Süre', 'Bar', 'Kind', 'LUFS', 'Crest', 'Low crest', 'Corr', 'S/M', 'Low S/M'],
+        secsOf(res).map((s, i) => [i + 1, mmss(s.start) + '-' + mmss(s.end), s.bars != null ? f1(s.bars, 1) : '-', s.kind, f1(s.stats.lufs), f1(s.stats.crest), f1(s.stats.lowCrest), f1(s.stats.corr, 2), f1(s.stats.sm), f1(s.stats.smLow)]));
+    }
+    function bandStats(res, kind) {
+      if (!res) return null;
+      const r = kind === 'all' ? [[0, res.duration]] : secsOf(res).filter(s => s.kind === kind).map(s => [s.start, s.end]);
+      return r.length ? statsFor(res, r) : null;
+    }
+    function render() {
+      const { A, B } = state;
+      if (!A) { out.innerHTML = ''; return; }
+      const cA = css$('--acc'), cB = css$('--acc2');
+      let html = cards(A, 'A') + (B ? cards(B, 'B') : '');
+      html += '<div class="card"><h3>Short-term loudness (3 s)</h3><div class="wav-leg"><i style="background:' + cA + '"></i>Parçan' + (B ? '<i style="background:' + cB + '"></i>Referans' : '') + ' — zemin: high / mid / low</div><div data-c="lt"></div></div>';
+      html += '<div class="card"><h3>Band balance (kendi toplam enerjisine göre dB)</h3><div class="row"><select class="wav-sel"><option value="high">high</option><option value="all">tüm parça</option><option value="mid">mid</option><option value="low">low</option></select></div><div data-c="bb"></div></div>';
+      html += '<div class="card"><h3>Stereo: korelasyon</h3><div data-c="co"></div><h3>Low (&lt;120 Hz) S/M dB</h3><div data-c="lo"></div></div>';
+      html += '<div class="card"><h3>Bölümler — Parçan</h3>' + secTable(A) + (B ? '<h3>Bölümler — Referans</h3>' + secTable(B) : '') + '</div>';
+      if (B) {
+        const cmp = compare(A, B), lab = { lufs: 'LUFS', rms: 'RMS', crest: 'Crest', lowCrest: 'Low crest', corr: 'Corr', sm: 'S/M', smLow: 'Low S/M' };
+        const rows = DIFF_KEYS.map(k => [lab[k]].concat(['all', 'high', 'mid', 'low'].map(c => cmp[c] ? sg(cmp[c].diff[k], k === 'corr' ? 2 : 1) : '-')));
+        BN.forEach(b => rows.push([b + ' (norm)'].concat(['all', 'high', 'mid', 'low'].map(c => cmp[c] ? sg(cmp[c].diff.bandsN[b]) : '-'))));
+        BN.forEach(b => rows.push([b + ' (abs)'].concat(['all', 'high', 'mid', 'low'].map(c => cmp[c] ? sg(cmp[c].diff.bands[b]) : '-'))));
+        html += '<div class="card"><h3>Fark (Parçan − Referans)</h3>' + tbl(['', 'Tümü', 'high', 'mid', 'low'], rows) + '</div>';
+      }
+      html += '<div class="card"><h3>Rapor</h3><div class="row"><button class="btn sm wav-copy">Kopyala</button></div><pre class="rep"></pre></div>';
+      out.innerHTML = html;
+      out.querySelector('pre.rep').textContent = getReport();
+      out.querySelector('.wav-copy').onclick = () => { try { navigator.clipboard.writeText(getReport()); } catch (e) { /* ignore */ } };
+      const put = (name, h) => { const c = canvas(h); out.querySelector('[data-c=' + name + ']').appendChild(c); return c; };
+      const mkS = (fn) => [{ res: A, vals: fn(A), color: cA }].concat(B ? [{ res: B, vals: fn(B), color: cB, dash: [5, 3] }] : []);
+      const draw = () => {
+        timeline(lt, mkS(r => r.frames.lufsS), { shade: true, floor: -60 });
+        timeline(co, mkS(r => r.frames.corr), { ymin: -1, ymax: 1, dec: 1 });
+        timeline(lo, mkS(r => r.frames.smLow), { ymin: -40, ymax: 5, floor: -200 });
+        drawBands();
+      };
+      const sel = out.querySelector('.wav-sel');
+      const drawBands = () => {
+        state.band = sel.value;
+        const a = bandStats(A, sel.value), b = bandStats(B, sel.value);
+        bars(bb, a && a.bandsN, b && b.bandsN);
+      };
+      const lt = put('lt', 200), bb = put('bb', 180), co = put('co', 110), lo = put('lo', 110);
+      sel.value = state.band; sel.onchange = drawBands;
+      draw();
+    }
+    function getReport() {
+      if (!state.A) return '';
+      return buildReport(state.A, state.B, [state.nameA, state.nameB]);
+    }
+    TT.wav.getReport = getReport;
+  }
+
+  function getReport() { return ''; }
+  TT.wav = { mount, getReport, analyze, segment, compare, buildReport, statsFor, BANDS: BN };
+  if (typeof module !== 'undefined') module.exports = TT.wav;
+})();
+</script>
+<script>(function () {
+'use strict';
+const TT = (globalThis.TT = globalThis.TT || {});
+
+/* ---------------------------------------------------------------- helpers */
+const NAMES = ['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
+function hzToNote(hz) {
+  if (!(hz > 0) || !isFinite(hz)) return { note: null, midi: null, cents: null };
+  const mf = 69 + 12 * Math.log2(hz / 440);
+  const m = Math.round(mf);
+  const cents = (mf - m) * 100;
+  return { note: NAMES[((m % 12) + 12) % 12] + (Math.floor(m / 12) - 1), midi: m, cents };
+}
+const st2hz = (st) => 440 * Math.pow(2, (st - 69) / 12);
+const hz2st = (hz) => 69 + 12 * Math.log2(hz / 440);
+function median(a) {
+  if (!a.length) return NaN;
+  const b = Array.from(a).sort((p, q) => p - q), n = b.length;
+  return n % 2 ? b[(n - 1) >> 1] : 0.5 * (b[n / 2 - 1] + b[n / 2]);
+}
+function wmedian(vals, w) {
+  const idx = vals.map((_, i) => i).sort((a, b) => vals[a] - vals[b]);
+  let tot = 0; for (const i of idx) tot += w[i];
+  if (!(tot > 0)) return median(vals);
+  let acc = 0;
+  for (const i of idx) { acc += w[i]; if (acc >= tot / 2) return vals[i]; }
+  return vals[idx[idx.length - 1]];
+}
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+
+/* ---------------------------------------------------------------- FFT (radix-2) */
+function fft(re, im) {
+  const n = re.length;
+  for (let i = 1, j = 0; i < n; i++) {
+    let bit = n >> 1;
+    for (; j & bit; bit >>= 1) j ^= bit;
+    j ^= bit;
+    if (i < j) { let t = re[i]; re[i] = re[j]; re[j] = t; t = im[i]; im[i] = im[j]; im[j] = t; }
+  }
+  for (let len = 2; len <= n; len <<= 1) {
+    const ang = -2 * Math.PI / len, wr = Math.cos(ang), wi = Math.sin(ang), h = len >> 1;
+    for (let i = 0; i < n; i += len) {
+      let cr = 1, ci = 0;
+      for (let k = 0; k < h; k++) {
+        const a = i + k, b = a + h;
+        const xr = re[b] * cr - im[b] * ci, xi = re[b] * ci + im[b] * cr;
+        re[b] = re[a] - xr; im[b] = im[a] - xi; re[a] += xr; im[a] += xi;
+        const t = cr * wr - ci * wi; ci = cr * wi + ci * wr; cr = t;
+      }
+    }
+  }
+}
+
+/* ---------------------------------------------------------------- filters */
+function biquad(type, fc, sr, Q) {
+  const w = 2 * Math.PI * fc / sr, c = Math.cos(w), al = Math.sin(w) / (2 * Q);
+  let b0, b1, b2;
+  if (type === 'lp') { b0 = (1 - c) / 2; b1 = 1 - c; b2 = b0; } else { b0 = (1 + c) / 2; b1 = -(1 + c); b2 = b0; }
+  const a0 = 1 + al;
+  return [b0 / a0, b1 / a0, b2 / a0, -2 * c / a0, (1 - al) / a0];
+}
+function runBiquad(x, f, reverse) {
+  const n = x.length, [b0, b1, b2, a1, a2] = f;
+  let x1 = 0, x2 = 0, y1 = 0, y2 = 0;
+  if (!reverse) for (let i = 0; i < n; i++) { const v = x[i], y = b0 * v + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2; x2 = x1; x1 = v; y2 = y1; y1 = y; x[i] = y; }
+  else for (let i = n - 1; i >= 0; i--) { const v = x[i], y = b0 * v + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2; x2 = x1; x1 = v; y2 = y1; y1 = y; x[i] = y; }
+}
+function bandlimit(x, sr) {
+  // zero-phase (forward+backward): 20 Hz HP, 500 Hz LP (2 cascaded biquads)
+  const n = x.length, z = new Float64Array(n);
+  let mean = 0; for (let i = 0; i < n; i++) mean += x[i]; mean /= n;
+  for (let i = 0; i < n; i++) z[i] = x[i] - mean;
+  const fs = [biquad('hp', 20, sr, 0.7071), biquad('lp', 500, sr, 0.7071), biquad('lp', 500, sr, 0.7071)];
+  for (const f of fs) { runBiquad(z, f, false); runBiquad(z, f, true); }
+  return z;
+}
+
+/* ---------------------------------------------------------------- YIN */
+const _d = new Float64Array(4096), _c = new Float64Array(4096);
+function yin(y, s, W, lo, hi, thr) {
+  // needs s+W+hi+1 <= y.length-1
+  const d = _d, c = _c;
+  d[0] = 0;
+  for (let tau = 1; tau <= hi + 1; tau++) {
+    let sum = 0;
+    for (let j = 0; j < W; j++) { const e = y[s + j] - y[s + j + tau]; sum += e * e; }
+    d[tau] = sum;
+  }
+  c[0] = 1;
+  let run = 0;
+  for (let tau = 1; tau <= hi + 1; tau++) { run += d[tau]; c[tau] = run > 1e-18 ? d[tau] * tau / run : 1; }
+  let tau = -1;
+  for (let t = lo; t <= hi; t++) {
+    if (c[t] < thr) { while (t + 1 <= hi && c[t + 1] < c[t]) t++; tau = t; break; }
+  }
+  if (tau < 0) { let best = Infinity; for (let t = lo; t <= hi; t++) if (c[t] < best) { best = c[t]; tau = t; } }
+  const b = c[tau];
+  let ref = tau;
+  if (tau > 1) {
+    const a = c[tau - 1], cc = c[tau + 1], den = a - 2 * b + cc;
+    if (Math.abs(den) > 1e-12) { const sh = 0.5 * (a - cc) / den; if (Math.abs(sh) < 1) ref = tau + sh; }
+  }
+  return { tau: ref, conf: clamp(1 - b, 0, 1) };
+}
+
+/* ---------------------------------------------------------------- analyze */
+function emptyResult(N, sr, peakDb) {
+  return { curve: [], start: null, settled: { hz: null, note: null, midi: null, cents: null, conf: 0, stableFrom: null, stableTo: null, alts: [] },
+    peaks: [], tonal: 0, isTonal: false, duration: N / sr, peakDb };
+}
+
+function spectralPeaks(x, sr) {
+  const N = x.length;
+  let nfft = 1; while (nfft < N * 2) nfft <<= 1;
+  if (nfft < 65536) nfft = 65536;
+  const re = new Float64Array(nfft), im = new Float64Array(nfft);
+  let mean = 0; for (let i = 0; i < N; i++) mean += x[i]; mean /= N;
+  for (let i = 0; i < N; i++) re[i] = (x[i] - mean) * (0.5 - 0.5 * Math.cos(2 * Math.PI * (i + 0.5) / N));
+  fft(re, im);
+  const df = sr / nfft, kLo = Math.max(2, Math.ceil(20 / df)), kHi = Math.min(nfft / 2 - 2, Math.floor(1000 / df));
+  const mag = new Float64Array(kHi + 2);
+  for (let k = 0; k <= kHi + 1; k++) mag[k] = Math.hypot(re[k], im[k]);
+  const cand = [];
+  for (let k = kLo; k <= kHi; k++) {
+    if (mag[k] > mag[k - 1] && mag[k] >= mag[k + 1] && mag[k] > 0) {
+      const a = Math.log(mag[k - 1] + 1e-30), b = Math.log(mag[k]), c = Math.log(mag[k + 1] + 1e-30), den = a - 2 * b + c;
+      let sh = Math.abs(den) > 1e-12 ? 0.5 * (a - c) / den : 0; sh = clamp(sh, -1, 1);
+      cand.push({ hz: (k + sh) * df, m: Math.exp(b - 0.25 * (a - c) * sh) });
+    }
+  }
+  cand.sort((p, q) => q.m - p.m);
+  if (!cand.length) return [];
+  const top = cand[0].m, minSep = Math.max(3, 3 * sr / N), out = [];
+  for (const c of cand) {
+    if (out.length >= 5) break;
+    const db = 20 * Math.log10(c.m / top);
+    if (db < -40) break;
+    if (out.some((o) => Math.abs(o.hz - c.hz) < minSep)) continue;
+    const n = hzToNote(c.hz);
+    out.push({ hz: c.hz, note: n.note, midi: n.midi, cents: n.cents, db });
+  }
+  return out;
+}
+
+function analyze(x, sr) {
+  const N = x.length;
+  let pk = 0; for (let i = 0; i < N; i++) { const a = Math.abs(x[i]); if (a > pk) pk = a; }
+  const peakDb = pk > 0 ? 20 * Math.log10(pk) : -Infinity;
+  if (N < sr * 0.03 || !(pk > 0)) return emptyResult(N, sr, peakDb);
+
+  const z = bandlimit(x, sr);
+  const K = Math.max(1, Math.floor(sr / 4000)), fs = sr / K, M = Math.floor(N / K);
+  const y = new Float64Array(M); for (let i = 0; i < M; i++) y[i] = z[i * K];
+  let zpk = 0; for (let i = 0; i < N; i++) { const a = Math.abs(z[i]); if (a > zpk) zpk = a; }
+  if (!(zpk > 0) || M < 60) return emptyResult(N, sr, peakDb);
+
+  // ---- YIN frames (decimated signal)
+  const tauMin = Math.max(2, Math.floor(fs / 500)), tauMax = Math.min(Math.ceil(fs / 28), 1000);
+  const W1 = Math.round(0.02 * fs), hop = Math.max(1, Math.round(0.002 * fs));
+  const fr = [];
+  let maxRms = 0;
+  for (let s = 0; s + W1 + tauMin + 3 < M; s += hop) {
+    const hi1 = Math.min(tauMax, M - s - W1 - 2);
+    if (hi1 < tauMin + 3) break;
+    let r = yin(y, s, W1, tauMin, hi1, 0.15), W = W1;
+    const t1 = r.tau, W2 = clamp(Math.round(2 * t1), 24, 100);
+    const lo2 = Math.max(tauMin, Math.floor(0.6 * t1)), hi2 = Math.min(Math.ceil(1.5 * t1), M - s - W2 - 2, tauMax);
+    if (hi2 > lo2 + 2) {
+      const r2 = yin(y, s, W2, lo2, hi2, 0.2);
+      if (r2.conf >= r.conf - 0.1) { r = r2; W = W2; }
+    }
+    const e = Math.min(M, Math.round(s + W + r.tau));
+    let ss = 0; for (let i = s; i < e; i++) ss += y[i] * y[i];
+    const rms = Math.sqrt(ss / Math.max(1, e - s));
+    if (rms > maxRms) maxRms = rms;
+    fr.push({ t: (s + (W + r.tau) / 2) / fs, hz: fs / r.tau, conf: r.conf, rms });
+  }
+  for (const f of fr) f.lv = maxRms > 0 ? f.rms / maxRms : 0;
+
+  // ---- zero-crossing periods (full rate, interpolated positive-going)
+  const zc = [];
+  for (let i = 1; i < N; i++) if (z[i - 1] < 0 && z[i] >= 0) zc.push((i - 1 + (-z[i - 1]) / (z[i] - z[i - 1])) / sr);
+  const pts = [];
+  let fi = 0;
+  const nearest = (t) => {
+    while (fi + 1 < fr.length && Math.abs(fr[fi + 1].t - t) <= Math.abs(fr[fi].t - t)) fi++;
+    while (fi > 0 && Math.abs(fr[fi - 1].t - t) < Math.abs(fr[fi].t - t)) fi--;
+    return fr[fi];
+  };
+  const lvGate = 0.01;
+  if (fr.length) for (let k = 1; k < zc.length; k++) {
+    const per = zc[k] - zc[k - 1], hz = 1 / per, t = 0.5 * (zc[k] + zc[k - 1]);
+    if (hz < 25 || hz > 600) continue;
+    const yf = nearest(t);
+    if (yf.conf < 0.4) continue;
+    const lr = Math.log(hz / yf.hz), tol = t < 0.08 ? 0.37 : 0.2;
+    if (Math.abs(lr) > tol) continue;
+    // local amplitude
+    let a = 0; const i0 = Math.floor(zc[k - 1] * sr), i1 = Math.min(N - 1, Math.ceil(zc[k] * sr));
+    for (let i = i0; i <= i1; i++) { const v = Math.abs(z[i]); if (v > a) a = v; }
+    const lv = 0.707 * a / zpk;
+    if (lv < lvGate) continue;
+    pts.push({ t, hz, conf: yf.conf, lv, src: 'zc' });
+  }
+  // YIN fill where no ZC point is near
+  let zi = 0;
+  for (const f of fr) {
+    if (f.lv < lvGate || f.conf < 0.3 || f.hz < 25 || f.hz > 600) continue;
+    const near = Math.max(1 / f.hz, 0.004);
+    let has = false;
+    for (let j = zi; j < pts.length; j++) { if (pts[j].t < f.t - near) { zi = j; continue; } if (pts[j].t > f.t + near) break; if (pts[j].src === 'zc') { has = true; break; } }
+    if (!has) pts.push({ t: f.t, hz: f.hz, conf: f.conf, lv: f.lv, src: 'yin' });
+  }
+  pts.sort((p, q) => p.t - q.t);
+  // light median smoothing (3 points, log domain)
+  const curve = pts.map((p, i) => {
+    const a = pts[Math.max(0, i - 1)], c = pts[Math.min(pts.length - 1, i + 1)];
+    const m = median([Math.log(a.hz), Math.log(p.hz), Math.log(c.hz)]);
+    return { t: p.t, hz: Math.exp(m), conf: p.conf, lv: p.lv };
+  });
+
+  const peaks = spectralPeaks(x, sr);
+  const res = emptyResult(N, sr, peakDb);
+  res.curve = curve.map((p) => ({ t: p.t, hz: p.hz, conf: p.conf, db: 20 * Math.log10(Math.max(p.lv, 1e-6)) }));
+  res.peaks = peaks;
+  if (curve.length < 3) return res;
+
+  // start: first reliable periods
+  const rel = curve.filter((p) => p.conf >= 0.5).slice(0, 3);
+  if (rel.length) {
+    const hz = st2hz(median(rel.map((p) => hz2st(p.hz))));
+    res.start = Object.assign({ hz, t: rel[0].t }, hzToNote(hz));
+  }
+
+  // slope-based stable part
+  const stv = curve.map((p) => hz2st(p.hz));
+  const stable = [];
+  for (let i = 0; i < curve.length; i++) {
+    if (curve[i].conf < 0.5) continue;
+    let n = 0, sx = 0, sy = 0, sxx = 0, sxy = 0;
+    for (let j = i; j >= 0 && curve[i].t - curve[j].t <= 0.045; j--) { const t = curve[j].t; n++; sx += t; sy += stv[j]; sxx += t * t; sxy += t * stv[j]; }
+    for (let j = i + 1; j < curve.length && curve[j].t - curve[i].t <= 0.045; j++) { const t = curve[j].t; n++; sx += t; sy += stv[j]; sxx += t * t; sxy += t * stv[j]; }
+    if (n < 3) continue;
+    const den = n * sxx - sx * sx;
+    const slope = Math.abs(den) > 1e-12 ? (n * sxy - sx * sy) / den : 0;
+    if (Math.abs(slope) < 4) stable.push(i);
+  }
+  let idxs = stable, unstable = false;
+  if (idxs.length < 3) {
+    const good = []; curve.forEach((p, i) => { if (p.conf >= 0.5) good.push(i); });
+    idxs = good.slice(Math.floor(good.length * 0.6)); unstable = true;
+  }
+  if (idxs.length < 3) return res;
+  const vals = idxs.map((i) => stv[i]), w = idxs.map((i) => curve[i].lv * curve[i].lv);
+  const med = wmedian(vals, w);
+  const agree = vals.filter((v) => Math.abs(v - med) < 0.5).length / vals.length;
+  const medConf = median(idxs.map((i) => curve[i].conf));
+  let conf = medConf * agree * Math.min(1, idxs.length / 4);
+  if (unstable) conf *= 0.5;
+  const hz = st2hz(med), nt = hzToNote(hz);
+  const alts = [];
+  const pAt = (f) => peaks.find((p) => Math.abs(12 * Math.log2(p.hz / f)) < 0.4);
+  const sub = pAt(hz / 2);
+  if (sub && sub.db > -12) alts.push({ hz: sub.hz, note: sub.note, cents: sub.cents, rel: 'sub-octave candidate' });
+  res.settled = { hz, note: nt.note, midi: nt.midi, cents: nt.cents, conf, stableFrom: curve[idxs[0]].t, stableTo: curve[idxs[idxs.length - 1]].t, alts };
+  // tonal score: confidence x spectral dominance
+  let dom = 0.75;
+  const rat = (p) => [0.5, 1, 2, 3, 4].some((r) => Math.abs(12 * Math.log2(p.hz / (hz * r))) < 0.4);
+  if (peaks.length && rat(peaks[0])) dom = 1;
+  res.tonal = clamp(conf * dom, 0, 1);
+  res.isTonal = res.tonal >= 0.5;
+  if (conf < 0.4) { Object.assign(res.settled, { hz: null, note: null, midi: null, cents: null }); res.settled.conf = conf; res.settled.alts = []; }
+  return res;
+}
+
+/* ---------------------------------------------------------------- report */
+const fmt = (v, d) => (v == null || !isFinite(v) ? '-' : Number(v).toFixed(d));
+const sgn = (v) => (v >= 0 ? '+' : '-');
+function fmtCents(c) { return sgn(c) + Math.abs(Math.round(c)) + 'c'; }
+function relabel(hz, tr) { return hzToNote(hz * Math.pow(2, (tr || 0) / 12)); }
+function diffStr(totalCents) {
+  const r = Math.round(totalCents), a = Math.abs(r);
+  return sgn(r) + Math.floor(a / 100) + ' st ' + (a % 100) + ' c';
+}
+function pairwise(items) {
+  const ok = items.filter((it) => it.result && it.result.settled && it.result.settled.hz && it.result.isTonal !== false);
+  const out = [];
+  for (let i = 0; i < ok.length; i++) for (let j = i + 1; j < ok.length; j++) {
+    const a = ok[i], b = ok[j];
+    const ca = 1200 * Math.log2(a.result.settled.hz) + 100 * (a.transpose || 0);
+    const cb = 1200 * Math.log2(b.result.settled.hz) + 100 * (b.transpose || 0);
+    const d = cb - ca;
+    let r = ((d % 1200) + 1200) % 1200; if (r >= 600) r -= 1200;
+    out.push({ a: a.name, b: b.name, cents: d, reduced: r, text: `${a.name} vs ${b.name}: ${diffStr(d)} | octave-reduced ${diffStr(r)}` });
+  }
+  return out;
+}
+function buildReport(items) {
+  items = items || [];
+  if (!items.length) return '';
+  const L = ['=== NOTE / PITCH ==='];
+  for (const it of items) {
+    const r = it.result, s = r.settled, tr = it.transpose || 0;
+    L.push(`[${it.name}] dur ${fmt(r.duration, 2)} s, peak ${fmt(r.peakDb, 1)} dBFS`);
+    if (s && s.hz && r.isTonal) {
+      L.push(`  start ${r.start ? fmt(r.start.hz, 1) : '-'} Hz -> settled ${fmt(s.hz, 2)} Hz = ${s.note} ${fmtCents(s.cents)}, conf ${fmt(s.conf, 2)}, stable ${fmt(s.stableFrom, 3)}-${fmt(s.stableTo, 3)} s`);
+      for (const a of s.alts || []) L.push(`  alt candidate: ${fmt(a.hz, 1)} Hz = ${a.note} ${fmtCents(a.cents)} (${a.rel})`);
+    } else {
+      L.push(`  no clear pitch (net nota yok), tonal ${fmt(r.tonal, 2)}` + (s && s.hz ? `; weak candidate ${fmt(s.hz, 1)} Hz = ${s.note} ${fmtCents(s.cents)}` : ''));
+    }
+    if (tr && s && s.hz) { const n = relabel(s.hz, tr); L.push(`  transpose ${tr > 0 ? '+' : ''}${tr} st -> ${n.note} ${fmtCents(n.cents)}`); }
+    L.push('  peaks: ' + (r.peaks.length ? r.peaks.map((p) => `${fmt(p.hz, 1)} Hz ${p.note} ${fmtCents(p.cents)} ${fmt(p.db, 0)} dB`).join('; ') : '-'));
+  }
+  const pw = pairwise(items);
+  if (items.length >= 2) {
+    L.push('pairwise (settled pitch B minus A, transposes applied):');
+    if (pw.length) for (const p of pw) L.push('  ' + p.text); else L.push('  -');
+  }
+  return L.join('\n');
+}
+
+/* ---------------------------------------------------------------- UI */
+function mount(el) {
+  const items = [];
+  const css = document.createElement('style');
+  css.textContent = `.note-cv{width:100%;height:190px;display:block;background:var(--panel2);border-radius:6px}
+.note-big{font-size:34px;font-weight:700;line-height:1.1}.note-head{display:flex;justify-content:space-between;gap:8px;align-items:flex-start}
+.note-card{margin-top:10px}.note-tr{display:inline-flex;align-items:center;gap:6px}`;
+  el.appendChild(css);
+  const drop = document.createElement('div');
+  drop.className = 'drop';
+  drop.innerHTML = '<div>Kick / rumble / bass sample\'larını buraya bırak — birden fazla olabilir</div><div class="muted" style="font-size:12px">tıkla veya sürükle · WAV / mp3 / flac</div>';
+  const inp = document.createElement('input'); inp.type = 'file'; inp.multiple = true; inp.accept = 'audio/*,.wav,.mp3,.flac'; inp.style.display = 'none';
+  drop.appendChild(inp);
+  const status = document.createElement('div'); status.className = 'muted';
+  const list = document.createElement('div');
+  const pwBox = document.createElement('div');
+  const rep = document.createElement('pre'); rep.className = 'rep';
+  el.append(drop, status, list, pwBox, rep);
+  drop.onclick = () => inp.click();
+  drop.ondragover = (e) => { e.preventDefault(); drop.classList.add('over'); };
+  drop.ondragleave = () => drop.classList.remove('over');
+  drop.ondrop = (e) => { e.preventDefault(); drop.classList.remove('over'); addFiles(e.dataTransfer.files); };
+  inp.onchange = () => { addFiles(inp.files); inp.value = ''; };
+  let ac = null;
+  const ctx = () => (ac = ac || new (window.AudioContext || window.webkitAudioContext)());
+  const cssv = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim() || '#888';
+
+  async function addFiles(files) {
+    for (const f of Array.from(files)) {
+      status.textContent = 'Çözülüyor: ' + f.name + ' …';
+      await new Promise((r) => setTimeout(r));
+      try {
+        const buf = await ctx().decodeAudioData(await f.arrayBuffer());
+        const mono = new Float32Array(buf.length);
+        for (let c = 0; c < buf.numberOfChannels; c++) { const d = buf.getChannelData(c); for (let i = 0; i < mono.length; i++) mono[i] += d[i] / buf.numberOfChannels; }
+        status.textContent = 'Analiz: ' + f.name + ' …';
+        await new Promise((r) => setTimeout(r));
+        const result = analyze(mono, buf.sampleRate);
+        const it = { name: f.name.replace(/\.[^.]+$/, ''), buf, mono, result, transpose: 0 };
+        items.push(it); makeCard(it);
+      } catch (err) { status.textContent = 'Hata: ' + f.name + ' — ' + (err && err.message || err); continue; }
+    }
+    status.textContent = '';
+    refresh();
+  }
+
+  function makeCard(it) {
+    const card = document.createElement('div'); card.className = 'card note-card';
+    card.innerHTML = '<div class="note-head"><div><b class="nm"></b> <span class="muted du"></span></div><div class="row"><button class="btn sm pl">▶</button><button class="btn sm rm">Kaldır</button></div></div><div class="big"></div><div class="muted sub"></div><canvas class="note-cv"></canvas><div class="row" style="margin-top:6px"><span class="note-tr muted">Transpose <button class="btn sm m">−</button><b class="tv mono">0</b> st <button class="btn sm p">+</button> <span class="tl mono"></span></span></div><table class="t pk"></table>';
+    card.querySelector('.nm').textContent = it.name;
+    it.card = card; it.cv = card.querySelector('canvas');
+    card.querySelector('.rm').onclick = () => { items.splice(items.indexOf(it), 1); card.remove(); refresh(); };
+    card.querySelector('.pl').onclick = () => { const s = ctx().createBufferSource(); s.buffer = it.buf; s.connect(ctx().destination); s.start(); };
+    const step = (d) => { it.transpose = clamp(it.transpose + d, -12, 12); refresh(); };
+    card.querySelector('.m').onclick = () => step(-1);
+    card.querySelector('.p').onclick = () => step(1);
+    list.appendChild(card);
+  }
+
+  function draw(it) {
+    const cv = it.cv, dpr = window.devicePixelRatio || 1, w = cv.clientWidth || 600, h = 190;
+    cv.width = w * dpr; cv.height = h * dpr;
+    const g = cv.getContext('2d'); g.scale(dpr, dpr);
+    const r = it.result, dur = Math.max(r.duration, 1e-3), L = 34, B = 4, Tp = 6, pw = w - L - 4, ph = h - Tp - B;
+    const lo = Math.log(30), hi = Math.log(500);
+    const X = (t) => L + (t / dur) * pw, Y = (hz) => Tp + ph * (1 - (Math.log(hz) - lo) / (hi - lo));
+    g.font = '10px monospace'; g.textBaseline = 'middle';
+    let lastY = -99;
+    for (let m = 24; m <= 84; m++) {
+      const hz = st2hz(m); if (hz < 30 || hz > 500) continue;
+      const nm = NAMES[m % 12]; if (nm.length > 1) continue;
+      const y = Y(hz);
+      g.strokeStyle = cssv('--line'); g.globalAlpha = nm === 'C' ? 0.9 : 0.4; g.beginPath(); g.moveTo(L, y); g.lineTo(w - 4, y); g.stroke(); g.globalAlpha = 1;
+      if (Math.abs(y - lastY) >= 11) { g.fillStyle = cssv('--muted'); g.fillText(nm + (Math.floor(m / 12) - 1), 2, y); lastY = y; }
+    }
+    // waveform (dim)
+    const x = it.mono, n = x.length;
+    g.strokeStyle = cssv('--muted'); g.globalAlpha = 0.35; g.beginPath();
+    const mid = Tp + ph / 2;
+    for (let px = 0; px < pw; px++) {
+      const a = Math.floor(px / pw * n), b = Math.max(a + 1, Math.floor((px + 1) / pw * n));
+      let mn = 1, mx = -1; for (let i = a; i < b && i < n; i++) { const v = x[i]; if (v < mn) mn = v; if (v > mx) mx = v; }
+      g.moveTo(L + px + 0.5, mid - mx * ph / 2); g.lineTo(L + px + 0.5, mid - mn * ph / 2);
+    }
+    g.stroke(); g.globalAlpha = 1;
+    // curve
+    g.fillStyle = cssv('--acc');
+    for (const p of r.curve) { if (p.hz < 30 || p.hz > 500) continue; g.globalAlpha = 0.25 + 0.75 * p.conf; g.beginPath(); g.arc(X(p.t), Y(p.hz), 2, 0, 7); g.fill(); }
+    g.globalAlpha = 1;
+    const s = r.settled;
+    if (s && s.hz && s.hz >= 30 && s.hz <= 500) {
+      g.strokeStyle = cssv('--acc2'); g.lineWidth = 1.5; g.beginPath(); g.moveTo(L, Y(s.hz)); g.lineTo(w - 4, Y(s.hz)); g.stroke(); g.lineWidth = 1;
+      if (it.transpose) { const th = s.hz * Math.pow(2, it.transpose / 12); if (th >= 30 && th <= 500) { g.setLineDash([4, 3]); g.beginPath(); g.moveTo(L, Y(th)); g.lineTo(w - 4, Y(th)); g.stroke(); g.setLineDash([]); } }
+    }
+  }
+
+  function updateCard(it) {
+    const r = it.result, s = r.settled, c = it.card;
+    c.querySelector('.du').textContent = fmt(r.duration, 2) + ' s · peak ' + fmt(r.peakDb, 1) + ' dBFS';
+    const big = c.querySelector('.big'), sub = c.querySelector('.sub');
+    if (s.hz && r.isTonal) {
+      big.textContent = `${s.note} ${fmtCents(s.cents)} · ${fmt(s.hz, 1)} Hz`;
+      sub.textContent = `güven ${fmt(s.conf, 2)} · start ${r.start ? fmt(r.start.hz, 0) : '-'} Hz → settled ${fmt(s.hz, 1)} Hz · stabil ${fmt(s.stableFrom, 3)}–${fmt(s.stableTo, 3)} s` + (s.alts.length ? ' · alt: ' + s.alts.map((a) => `${fmt(a.hz, 1)} Hz ${a.note}`).join(', ') : '');
+    } else {
+      big.textContent = 'net nota yok';
+      sub.textContent = `tonal ${fmt(r.tonal, 2)}` + (s.hz ? ` · zayıf aday ${fmt(s.hz, 1)} Hz ${s.note} ${fmtCents(s.cents)}` : '') + ' · aşağıdaki peak\'lere bak';
+    }
+    c.querySelector('.tv').textContent = (it.transpose > 0 ? '+' : '') + it.transpose;
+    const tl = c.querySelector('.tl');
+    if (it.transpose && s.hz) { const n = relabel(s.hz, it.transpose); tl.textContent = `→ ${n.note} ${fmtCents(n.cents)}`; } else tl.textContent = '';
+    const tb = c.querySelector('.pk');
+    tb.innerHTML = '<tr><th>Hz</th><th>Nota</th><th>cents</th><th>dB</th></tr>' + r.peaks.map((p) => `<tr><td>${fmt(p.hz, 1)}</td><td>${p.note}</td><td>${fmtCents(p.cents)}</td><td>${fmt(p.db, 1)}</td></tr>`).join('');
+    draw(it);
+  }
+
+  function refresh() {
+    items.forEach(updateCard);
+    const pw = pairwise(items);
+    pwBox.innerHTML = '';
+    if (items.length >= 2) {
+      const d = document.createElement('div'); d.className = 'card';
+      d.innerHTML = '<h3>Settled farkları (B − A)</h3>' + (pw.length ? '<table class="t"><tr><th>A</th><th>B</th><th>fark</th><th>oktav-indirgenmiş</th></tr>' + pw.map((p) => `<tr><td>${esc(p.a)}</td><td>${esc(p.b)}</td><td class="mono">${diffStr(p.cents)}</td><td class="mono">${diffStr(p.reduced)}</td></tr>`).join('') + '</table>' : '<div class="muted">net notası olan en az 2 sample gerek</div>');
+      pwBox.appendChild(d);
+    }
+    rep.textContent = getReport();
+  }
+  const esc = (s) => String(s).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
+  function getReport() { return buildReport(items); }
+  api.getReport = getReport;
+}
+
+const api = { analyze, hzToNote, buildReport, mount, getReport: () => '', _fft: fft };
+TT.note = api;
+if (typeof module !== 'undefined') module.exports = TT.note;
+})();
+</script>
+<script>
+(function(){
+  const TT = globalThis.TT || {};
+  const names = ['als','wav','note'];
+  const mounted = {};
+  function rep(n){ try{ return (TT[n] && TT[n].getReport && TT[n].getReport()) || ''; }catch(e){ console.error(e); return ''; } }
+  function show(n){
+    names.forEach(x=>{
+      document.getElementById('tab-'+x).classList.toggle('on', x===n);
+      document.querySelector('nav button[data-t="'+x+'"]').classList.toggle('on', x===n);
+    });
+    if(!mounted[n]){
+      mounted[n]=true;
+      const el=document.getElementById('tab-'+n);
+      try{
+        if(TT[n] && TT[n].mount) TT[n].mount(el);
+        else el.innerHTML='<div class="card muted">Bu modül yüklenemedi.</div>';
+      }catch(e){ console.error(e); el.innerHTML='<div class="card">Modül hatası: '+String(e&&e.message||e)+'</div>'; }
+    }
+    cur=n; try{localStorage.setItem('tt-tab',n);}catch(e){} tick();
+  }
+  let cur='als';
+  function tick(){
+    let total=0;
+    names.forEach(x=>{ const r=rep(x); total+=r.length;
+      document.querySelector('nav button[data-t="'+x+'"]').classList.toggle('has', r.length>0); });
+    document.getElementById('replen').textContent = total? ('rapor: '+total.toLocaleString('tr-TR')+' karakter') : '';
+  }
+  function toast(m){ const t=document.getElementById('toast'); t.textContent=m; t.classList.add('on'); clearTimeout(toast._t); toast._t=setTimeout(()=>t.classList.remove('on'),1600); }
+  async function copy(text){
+    if(!text){ toast('Henüz veri yok'); return; }
+    try{ await navigator.clipboard.writeText(text); }
+    catch(e){ const ta=document.createElement('textarea'); ta.value=text; document.body.appendChild(ta); ta.select(); try{document.execCommand('copy');}catch(_){} ta.remove(); }
+    toast('Kopyalandı ('+text.length.toLocaleString('tr-TR')+' karakter)');
+  }
+  TT.copy=copy; globalThis.TT=TT;
+  document.getElementById('nav').addEventListener('click',e=>{ const b=e.target.closest('button'); if(b) show(b.dataset.t); });
+  document.getElementById('copyTab').onclick=()=>copy(rep(cur));
+  document.getElementById('copyAll').onclick=()=>copy(names.map(rep).filter(Boolean).join('\n\n'));
+  // prevent the browser from navigating away when a file is dropped outside a dropzone
+  // drop anywhere: .als -> Proje; audio -> current tab if WAV/Nota, else WAV
+  function feed(tab, files, idx){
+    show(tab);
+    const ins=document.querySelectorAll('#tab-'+tab+' input[type=file]'); const inp=ins[idx||0]; if(!inp) return;
+    try{ const dt=new DataTransfer(); for(const f of files){ dt.items.add(f); if(!inp.multiple) break; } inp.files=dt.files; inp.dispatchEvent(new Event('change',{bubbles:true})); }catch(e){ console.error(e); toast('Dosyayı ilgili kutuya bırak'); }
+  }
+  window.addEventListener('dragover',e=>{ e.preventDefault(); });
+  window.addEventListener('drop',e=>{
+    if(e.target.closest && e.target.closest('.drop')) return;
+    e.preventDefault();
+    const fs=[...(e.dataTransfer&&e.dataTransfer.files||[])]; if(!fs.length) return;
+    const als=fs.filter(f=>/\.als$/i.test(f.name)), aud=fs.filter(f=>!/\.als$/i.test(f.name));
+    if(als.length) feed('als',[als[0]]);
+    if(aud.length) feed(cur==='note'&&!als.length?'note':'wav',aud);
+  });
+  setInterval(tick,1000);
+  let st='als'; try{ const v=localStorage.getItem('tt-tab'); if(names.includes(v)) st=v; }catch(e){}
+  show(st);
+})();
+</script>
+</body>
+</html>

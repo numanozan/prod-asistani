@@ -12,7 +12,7 @@ from pydantic import ConfigDict
 from adapters.base import GenerationError, GenerationRequest, SoundGenerator
 from adapters.elevenlabs_sfx import ElevenLabsSFX
 from adapters.producer_pal import BridgeError, ProducerPal, safe_set_name
-from hub import analysis, library, snapshot, snapshot_job
+from hub import analysis, library, mix, snapshot, snapshot_job
 
 
 def _load_env() -> None:
@@ -257,6 +257,39 @@ def project_diff(set_name: str | None = None) -> str:
         return snapshot.diff_report(old, new)
     except ValueError as e:
         return f"HATA: {e}"
+
+
+@mcp.tool()
+async def analyze_mix(
+    file: str | None = None,
+    references: list[str] | None = None,
+    start: str | float | None = None,
+    end: str | float | None = None,
+    song: str | None = None,
+) -> str:
+    """Mix export'unu ölçer, referanslarla karşılaştırır (Track Tool WAV sekmesinin hub hali).
+
+    file: ses dosyası (tam yol ya da analiz/export içindeki ad). Boşsa analiz/export'taki en yeni.
+    references: referans dosyaları (tam yol ya da referans klasöründeki ad). Boşsa
+        analiz/referans/<song>/ içindeki hepsi. Klasör yok/boşsa referanssız analiz.
+    song: referans klasörü adı. Boşsa açık Live set'inin adı (Producer Pal, sadece okuma), o da
+        yoksa son snapshot'ın set adı.
+    start / end: sadece bu aralık (saniye ya da "dakika:saniye", ör. "2:15"). Sadece mix'e
+        uygulanır, referanslar tüm parça.
+    Ölçümler: integrated / max short-term / max momentary LUFS (BS.1770), LRA, true peak (4x),
+    sample peak, PLR, BPM, crest, korelasyon, S/M genişlik (tüm ve <120 Hz), 7 bant dengesi.
+    Referanslar mix'in integrated LUFS'una eşitlenip bant farkları öyle hesaplanır; loudness ham.
+    Formatlar: WAV, AIFF, FLAC, MP3. Tam sonuç analiz/sonuclar/ altına JSON yazılır.
+    """
+    try:
+        report, _ = await anyio.to_thread.run_sync(
+            lambda: mix.run(file=file, references=references, start=start, end=end, song=song,
+                            bridge_name=ProducerPal(timeout=5.0).set_name))
+        return report
+    except ValueError as e:
+        return f"HATA: {e}"
+    except Exception as e:  # beklenmeyen: sohbete kısa hata
+        return f"HATA (beklenmeyen): {type(e).__name__}: {e}"
 
 
 def _forbid_unknown_args(server: MCPServer) -> None:

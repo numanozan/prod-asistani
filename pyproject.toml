@@ -6,6 +6,7 @@ requires-python = ">=3.12"
 dependencies = [
     "librosa>=1.0.1",
     "mcp[cli]>=2.3.0",
+    "soundfile>=0.14.0",
 ]
 
 [project.scripts]
@@ -17,3 +18,8 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["hub", "adapters"]
+
+[dependency-groups]
+dev = [
+    "pyloudnorm>=0.2.0",
+]

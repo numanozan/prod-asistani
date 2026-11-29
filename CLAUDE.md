@@ -29,11 +29,17 @@ Türkçe konuş, kısa ve net ol.
 | `hub/analysis.py`    | librosa ile ses analizi                                  | evet   |
 | `hub/snapshot.py`    | Live set snapshot: kompakt rapor, diff, kaydetme          | evet   |
 | `hub/snapshot_job.py`| Tam okumanın arka plan işi: kilit, durum dosyası          | evet   |
+| `hub/mix_analysis.py`| Mix ölçümü (Track Tool WAV sekmesinin Python hali): LUFS, true peak, bantlar, stereo, bölümler, karşılaştırma | evet |
+| `hub/mix.py`         | `analyze_mix` akışı: dosya/referans bulma, tablo raporu, JSON | evet |
 | `adapters/`          | Üretici adaptörleri (`base.py` ortak arayüz), `producer_pal.py` köprü (sadece okuma) | evet   |
 | `rules/tags.json`    | Kategori, tip, vibe ve bpm kuralları                     | evet   |
 | `rules/snapshot.json`| Snapshot kuralları: Ghost Kick, ölçüm cihazları, native cihaz listesi, kısaltmalar, key_params, neutral_values, effectless | evet |
 | `scripts/test_snapshot.py` | Snapshot/diff uçtan uca testi (hub'ı ayrı süreçte açar); `--set zug` ile diff/nötr/Simpler testleri Zug'un snapshot'ında | evet |
-| `docs/`              | `VIZYON.md` (vizyon, kararlar, durum), `ARASTIRMA.md` (araç taraması) | evet   |
+| `scripts/test_mix.py`| analyze_mix testi: bilinen sinyaller (pyloudnorm ile), MCP üzerinden uçtan uca | evet |
+| `docs/`              | `VIZYON.md` (vizyon, kararlar, durum), `ARASTIRMA.md` (araç taraması), `legacy/track-tool.html` (emekli Track Tool, arşiv) | evet   |
+| `analiz/export/`     | Live'dan alınan mix export'ları                          | hayır  |
+| `analiz/referans/<şarkı>/` | O şarkının referansları (çoğunlukla MP3)           | hayır  |
+| `analiz/sonuclar/`   | `analyze_mix` tam sonuçları, `<YYYYMMDD-HHMMSS>_<dosya>.json` | hayır |
 | `library/`           | Üretilen WAV'lar (Ableton Places)                        | hayır  |
 | `db/library.sqlite`  | Veritabanı                                               | hayır  |
 | `snapshots/<set>/`   | Live set snapshot'ları, tam JSON (`<YYYYMMDD-HHMMSS>.json`); `snapshots/_status.json` arka plan durumu | hayır  |
@@ -52,6 +58,8 @@ Türkçe konuş, kısa ve net ol.
 | `project_snapshot_status` | Arka plan okuması çalışıyor mu, yüzde kaç; son tamamlanan snapshot ve son hata |
 | `project_report` | Son TAMAMLANMIŞ snapshot'ın raporu, diskten, anında. `detail` = key / full / chains, `track` = tek track (grupsa alt track'leriyle) |
 | `project_diff`   | Bir set'in son iki snapshot'ını karşılaştırır, sadece gerçek değişiklikleri yazar; otomasyonlu değer farkları sonda tek satırda sayılır |
+
+| `analyze_mix`    | Mix export'unu ölçer, referanslarla karşılaştırır. `file` boşsa `analiz/export`'taki en yeni; `references` boşsa `analiz/referans/<song>/` (song boşsa açık set adı, yoksa son snapshot'ın set adı); `start`/`end` sadece mix'e. Kompakt tablo döner, tam JSON `analiz/sonuclar/`'a |
 
 Tanınmayan parametre sessizce yok sayılmaz, hata döner (`server._forbid_unknown_args`).
 
@@ -99,6 +107,18 @@ Free planda üretilenlerin ticari kullanımı kısıtlı olabilir; yayınlanacak
   `hub/analysis.py`'yi düzelt, sesi değil.
 `sound_features` tablosunda `source` ile hangi sürümle hesaplandığı tutulur. Yöntem değişirse
 `SOURCE_VERSION`'ı artır ve `analyze_sound(only_missing=False)` çalıştır.
+
+**Mix analizi** (`analyze_mix`, `hub/mix_analysis.py`; Track Tool'un WAV sekmesinden birebir, kaynak
+`docs/legacy/track-tool.html`):
+- Track Tool tanımları korunur; standarttan saptığı yerde standart kullanılır ve `STANDARD_NOTES`'a yazılır
+  (mono = tek kanal, max short-term 100 ms adım, true peak tüm sinyalde 4x polifaz, dosyanın kendi örnekleme hızı).
+- 7 bant (Track Tool'unki): sub 20–60, bas 60–120, lowmid 120–300, mid 300–1k, himid 1k–4k, pres 4k–8k,
+  air 8k–20k Hz; mid (L+R)/2 sinyali, 7 bandın toplamına göre dB. 1 sn kareler, high/mid/low bölümleri.
+- Referanslar mix'in integrated LUFS'una eşitlenir (kazanç sadece seviye metriklerine eklenir), bant farkları
+  ondan sonra; loudness satırları ham. fark = mix − referans ortalaması.
+- Okuma: soundfile (libsndfile 1.2: WAV/AIFF/FLAC/MP3), olmazsa librosa. Süre ~20 sn (6.5 dk + 3 ref): senkron.
+  60 sn'yi geçerse snapshot gibi arka plana alınmalı. Chat raporu ≤ ~3 bin karakter.
+- Live'dan sadece set adı okunur (`ppal-read-live-set`, 5 sn timeout).
 
 **Live set snapshot** (`project_snapshot`, `hub/snapshot.py`, `adapters/producer_pal.py`):
 - KESİN KURAL: köprü sadece okur. Adaptör yalnızca `ppal-read-live-set`, `ppal-read-track`,
