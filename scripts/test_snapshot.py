@@ -199,7 +199,10 @@ def neutral_tests() -> None:
     check("key ve full aynı zincir satırları",
           [ln for ln in key.splitlines() if "⤷" in ln] == [ln for ln in full.splitlines() if "⤷" in ln])
     head = key.splitlines()[0]
-    check("skala başlığı", "A Harmonic Minor" in head, head)
+    # skala Live'ın set skalasından gelir (scale_mode kapalıysa alan yok, başlıkta da yok)
+    want = f", {p['scale']} |" if p.get("scale") else " |"
+    check("skala başlığı Live'daki set skalasıyla aynı", want in head.split("BPM, ")[1][3:] or
+          (not p.get("scale") and head.split("BPM, ")[1].startswith("4/4 |")), head)
 
 
 if __name__ == "__main__":

@@ -423,7 +423,8 @@ def normalize(raw: dict[str, Any]) -> dict[str, Any]:
         "tempo": ls.get("tempo"),
         "time_signature": ls.get("timeSignature"),
         "scale": ls.get("scale"),
-        "scenes": len(ls.get("scenes") or []),
+        # hızlı okumada scene listesi istenmez, sayı sceneCount'tan gelir
+        "scenes": len(ls["scenes"]) if ls.get("scenes") else ls.get("sceneCount", 0),
         "locators": [{"name": loc.get("name"), "time": loc.get("time")}
                      for loc in ls.get("locators") or []],
         "set_automation": ls.get("automation") or [],

@@ -1,5 +1,8 @@
 # Prod Asistanı — Vizyon, kararlar ve durum
 
+> **Bu dosya source of truth.** claude.ai projesindeki "Prod Asistani - VIZYON.md" bunun aynası;
+> çelişki olursa bu dosya kazanır.
+
 Bu dosya projenin hafızası. Yeni bir sohbete ya da Claude Code oturumuna başlarken önce bunu oku.
 Son güncelleme: 29 Kasım 2026.
 
@@ -30,6 +33,8 @@ Hayat boyu kullanılacak, prodüksiyonun amelelik ve aşırı teknik kısmını 
 5. **Önce test, sonra bağlılık.** Her araç kulakla denenir; işe yaramayan atılır.
 6. **Export yok, canlı veri** (köprü aşamasında): her değişiklikte export almak kabul edilmiyor.
 7. **Gereksiz karmaşıklığa girme.** Ölçüm sistemi kaba bir arama yardımcısı, son sözü kulak söyler. "Sayı yanlış çıktı" diye yeni ölçüm eklenmez; ancak aramada gerçekten yanlış yere götürüyorsa bakılır.
+8. **Filtrelemeyi kod yapar, AI yapmaz:** ham DAW verisi sohbete girmez.
+9. **Live set'ine izinsiz yazma yok.**
 
 ## Mimari
 
@@ -50,7 +55,24 @@ PC:      Claude Desktop (sohbet + MCP)                 |
 
 - Hub `C:\Users\Numan\prod-asistani` içinde. Claude Desktop açılınca başlıyor; Desktop açık olduğu sürece her sohbetten (telefondan bile) kullanılabiliyor.
 - Kod ve kurallar GitHub'da; WAV'lar, veritabanı ve `.env` (API anahtarı) repo dışında.
-- Yeni paket kurarken Claude Desktop kapalı olmalı (hub dosyası kilitli kalıyor). Kod değişince Desktop tepsiden Quit ile kapatılıp açılmalı (X ile kapatmak yetmez).
+- Yeni paket kurarken Claude Desktop kapalı olmalı (hub dosyası kilitli kalıyor). Kod değişince Desktop tepsiden Quit ile kapatılıp açılmalı (X ile kapatmak yetmez); açık kalan hub eski kodla çalışmaya devam eder.
+- **Sohbetten PC'ye giden tool çağrıları ~140 sn'de kesiliyor.** Uzun işler arka planda çalışmalı; sohbet başlatır,
+  sonucu sonra okur.
+
+## Köprü: Producer Pal
+
+- **Producer Pal 2.6.0**, Claude Desktop extension olarak kurulu, Live 12.4.16. Live'da set'e Producer Pal cihazı
+  (Max for Live) eklenmiş olmalı.
+- Okuyabildikleri: set (tempo, ölçü, skala, locator, scene sayısı), track'ler (tip, grup, mute, mixer, routing),
+  cihaz ağaçları (rack chain'leri, drum pad'ler, Simpler sample'ı, açık/kapalı), native ve M4L cihaz parametreleri
+  (değer, birim, inactive durumu, otomasyon var/yok), clip listeleri ve dosyaları.
+- Okuyamadıkları: VST/AU iç parametreleri, arrangement otomasyon noktaları (sadece "otomasyon var" bilgisi),
+  parametre default değerleri.
+- Skala: Live'ın set seviyesindeki skalası (`scale_mode`, `root_note`, `scale_name`); `connect` ve `read-live-set`
+  aynı alanları okur. Scale modu kapalıysa skala hiç dönmez.
+- `ppal-connect` her çağrıda uzun bir kılavuz döküyor (~67 bin karakter): sohbette chat başına bir kere çağrılmalı.
+- Producer Pal iş odaklı kullanım için tasarlanmış (bir clip yaz, bir cihazı ayarla). Bütün projeye hakim "main chat"
+  bizim katmanımızın işi: hub veriyi okur, filtreler, sohbete özet verir.
 
 ## Hub ne yapıyor
 
@@ -63,12 +85,61 @@ Tool'lar: `ping`, `generate_sound`, `search_library`, `list_tag_rules`, `rate_so
 - Analiz (librosa): brightness, hardness, boominess, sharpness, noisiness, attack, decay, loudness (aktif kısım), ends_abruptly, metallic. AudioCommons timbral_models numpy 2 ile çalışmadığı için librosa kullanıldı.
 - Tag kuralları: `tip` (oneshot/loop) zorunlu, `bpm` sadece loop'ta, sözlükte olmayan vibe tag'i uyarıyla kabul edilir. Bilinmeyen parametre hata verir.
 - Puan (1–5): teknik kalite ve kullanılabilirlik, bağlamdan bağımsız. "Nerede işe yarar" bilgisi nota yazılır.
-- Snapshot: açık Live set'i Producer Pal REST'ten okur (sadece okuma), tam JSON'u `snapshots/<set>/` altına yazar,
-  sohbete kompakt rapor verir: grup ağacı, cihaz zincirleri (rack içleri dahil), önemli parametreler, otomasyon
-  işaretleri, sidechain (kick ducking / özel), muted track sınıfları. `project_diff` son iki snapshot'ı karşılaştırır.
-- Snapshot akışı (sohbetten): `project_snapshot()` tam okumayı arka planda başlatır ve hemen döner →
-  `project_snapshot_status()` ile yüzde → bitince `project_report(detail="key", track=None)` raporu diskten anında
-  verir. `project_snapshot(detail="chains")` parametresiz hızlı okumadır, raporu doğrudan döner.
+
+### Proje okuma akışı
+
+| Tool | Ne yapar | Süre (Zug) |
+|---|---|---|
+| `project_snapshot()` | Tam okumayı (parametreler dahil) arka planda başlatır, hemen döner ("başladı" / "zaten çalışıyor, %X" / hata) | ~106 sn arka planda |
+| `project_snapshot(detail="chains")` | Parametresiz hızlı okuma, raporu doğrudan döner; diske snapshot yazmaz | ~4–5 sn |
+| `project_snapshot_status()` | Çalışıyor mu, yüzde, son tamamlanan snapshot ve son hata | anında |
+| `project_report(detail, track)` | Son tamamlanmış snapshot'ın raporu, diskten. `detail` = chains / key / full; `track` = tek track, grupsa alt track'leriyle | anında |
+| `project_diff()` | Son iki tam snapshot'ın farkı | anında |
+
+- Rapor boyutları (Zug): chains ~8 bin, key ~33 bin, full ~88 bin, KICK GRP (key) ~10 bin karakter.
+  Ham veri ~1.4 milyon karakter.
+- Tam JSON `snapshots/<set>/<YYYYMMDD-HHMMSS>.json`. Önce `.tmp`'ye yazılır, bitince taşınır: yarım okuma asla
+  "son snapshot" olmaz. Aynı anda tek okuma (kilit dosyası).
+- chains Device On otomasyonu, sidechain ve audio clip dosyalarını son tam snapshot'tan alır (track adı + aynı
+  adlılar arasındaki sıra + cihaz path'i + tip eşleşmeli). Yeni cihazlar süre kaldıkça canlı okunur. Rapor kaynağı
+  ve kaç cihazın bilinmediğini yazar. Mixer (vol/send/çıkış) chains'te yok.
+- Diff: track'leri ada göre eşler. İki snapshot'ta da otomasyonlu olan parametrenin (Device On, mixer vol/pan,
+  tempo dahil) değer farkı playhead'e bağlıdır, listelenmez, sonda tek satırda sayılır. Otomasyon eklenmesi ya da
+  kaldırılması gerçek değişikliktir.
+- Kurallar `rules/snapshot.json`'da: kick ducking kaynağı, ölçüm cihazları, native cihaz listesi, kısaltmalar,
+  `key_params`, `neutral_values`, `drop_params`.
+
+### Rapor kuralları
+
+- **Nötr değerler** (sadece key raporu): parametre adı TAM eşleşmeli. Output/Out/Gain 0 dB, Pan ve Balance merkez
+  yazılmaz; Dry/Wet %100 sadece zaman tabanlı OLMAYAN cihazlarda atılır (Reverb, Hybrid Reverb, Delay, Echo, Grain
+  Delay, Filter Delay, Chorus-Ensemble, Phaser-Flanger, Spectral Time, Beat Repeat'te hep yazılır). Makeup'a
+  dokunulmaz. Otomasyonlu parametre her zaman yazılır. Cihazın kendisi hiç atılmaz. `full` ve JSON filtresizdir.
+- **Kapalı cihaz işaretleri:** `[kapalı]` = kapalı, otomasyonu yok; `[oto-açılır]` = şu an kapalı, Device On
+  otomasyonlu; `[oto-kapanır]` = şu an açık, Device On otomasyonlu. `*` = parametre otomasyonlu.
+- **Muted sınıfları** (sınıflandırma, asla silme önerisi değil): kontrol kanalı (sidechain kaynağı) / aynı kaynak
+  dosyayı kullanıyor: <track> (audio track; orijinal kaynak olabilir) / muhtemelen Ctrl+D yedeği (MIDI/Simpler: aynı
+  sample ya da benzer zincir) / kontrol et.
+- **Sidechain grupları:** GHOST KICK'ten gelenler "kick ducking" satırında, diğerleri kaynağa göre "özel sidechain";
+  Post FX dışı kick ducking ayrıca uyarılır.
+- **VST tespiti:** `native_devices` listesinde olmayan cihaz VST/AU sayılır, sadece adı yazılır.
+
+## Numan'ın proje düzeni (zug'dan; şablon için ham malzeme)
+
+- **GHOST KICK:** muted MIDI kick. Kick'e bağlanacak her sidechain buradan Post FX ile gelir (zug'da 11 compressor).
+  Amaç: kick varyasyonları ducking'i bozmasın. Post FX mixer öncesi olduğu için mute sidechain'i kesmiyor. Clip'leri
+  Ctrl+D ile çoğaltılmış; breakdown'da bilinçli durma amacıyla değil.
+- **Diğer sidechain'ler amaca özel:** VOKAL → 7 compressor. SHAKEr ve BELLS Post Mixer, diğerleri Post FX (bilerek mi,
+  henüz sorulmadı).
+- **KICK GRP** (Glue → Saturator → Free Clip 2 → Spectrum → Auto Filter) ve **KICK DEGIL** (TDR Nova → Compressor,
+  kick dışındaki her şey). Numan KICK DEGIL'i parça neredeyse bitince kurdu; baştan kurmak mantıklı olabilir, karar yok.
+- **Katman zinciri kalıbı:** Simpler → (Drum Buss/EQ) → Clipper rack → Spectrum. Kademeli clipping: katmanda Clipper
+  rack, grupta Free Clip 2, master'da Free Clip 2 → Limiter. Master: Utility → EQ Eight → Free Clip 2 → Limiter → Youlean.
+- **Alt gruplar:** HH GROUP (her hi-hat grubu zug'daki gibi olmayabilir), BELLS GRP, PAD GRP, CALLRESP, VOKAL GRP.
+  Return'ler A-Reverb, B-Delay; insert reverb/delay çok, return kullanımı konuşulmadı.
+- **Çalışma alışkanlıkları:** beğendiği fikri Ctrl+D ile kopyalayıp yenisinde devam ediyor, eskisini muted bırakıyor.
+  Kapalı cihazların çoğu otomasyonla açılıyor. Unutulmuş track/cihazlar da olabilir. Zug en düzenli proje ama bu
+  düzen kalıcı olmak zorunda değil.
 
 ## Kararlar (tarihli)
 
@@ -77,6 +148,7 @@ Tool'lar: `ping`, `generate_sound`, `search_library`, `list_tag_rules`, `rate_so
 - 2026-11-28: Tag sınıflandırması için otomatik ölçüm (AudioCommons fikri, librosa ile).
 - 2026-11-28: ElevenLabs = efekt ve ham malzeme kaynağı. Müzikal elemanlar için başka üretici aranacak.
 - 2026-11-29: Köprü olarak **Producer Pal 2.6.0** seçildi ve kuruldu (Live 12.4.16, Claude Desktop extension).
+  Yedek / sonra bakılacaklar: Talkback, LivePilot, Extensions SDK. Lisanslar bizim parçalarımızı etkilemiyor.
 - 2026-11-29: Hub, Producer Pal'a MCP üzerinden değil REST (`localhost:3350`) üzerinden bağlanır; filtrelemeyi kod
   yapar, sohbete sadece sonuç gider. Köprü sadece okur (whitelist: read-live-set, read-track, read-device).
 - 2026-11-29: `project_snapshot` + `project_diff` eklendi. Tam veri diske, kompakt rapor sohbete.
@@ -89,12 +161,24 @@ Tool'lar: `ping`, `generate_sound`, `search_library`, `list_tag_rules`, `rate_so
   snapshot'tan alınır (canlı okumak cihaz başına ~0.3 sn). Rapor kaynağı ve bilinmeyen cihaz sayısını yazar.
 - 2026-11-29: **Diff otomasyon kuralı:** iki snapshot'ta da otomasyonlu olan parametrenin (Device On dahil) değer
   farkı playhead'e bağlıdır, değişiklik sayılmaz, sonda tek satırda sayılır. Otomasyon ekleme/kaldırma değişikliktir.
-- 2026-11-29: **Nötr değer kuralı** (`rules/snapshot.json` → `neutral_values`): key raporunda Output/Out/Gain 0 dB,
-  Pan/Balance merkez ve zaman tabanlı olmayan cihazda Dry/Wet 100% yazılmaz. Reverb, Delay, Echo vb. zaman tabanlı
-  cihazlarda Dry/Wet hep yazılır (insert'te %100 wet önemli). Ad tam eşleşir, otomasyonlu parametre hep yazılır,
-  cihaz hiç atılmaz, `full` ve JSON filtresizdir.
+- 2026-11-29: **Nötr değer kuralı** (`rules/snapshot.json` → `neutral_values`), ayrıntısı "Rapor kuralları"nda.
 - 2026-11-29: Muted audio track aktif bir track'le aynı dosyayı kullanıyorsa "aynı kaynak dosyayı kullanıyor"
   (orijinal kaynak olabilir); "muhtemelen Ctrl+D yedeği" sadece MIDI/Simpler için.
+- 2026-11-29: **Drum üretimi sırası:** önce DD-Shooter / Sonura Flow elle; olmazsa Stable Audio 3.0 Small SFX
+  (önce fal.ai'de ucuz test, sonra local).
+- 2026-11-29: **Main chat modeli:** her parça için bir main chat. Başta `chains`, gerektiğinde
+  `project_report(track=...)` ile track detayı, değişiklikten sonra `project_diff`.
+- 2026-11-29: Snapshot araçları yazıldı ve sohbetten test edildi.
+
+## Açık sorular
+
+- **Key raporunda Simpler gürültüsü (UYGULANMADI, sadece kayıt):** her Simpler'da S Start 0%, S Length 100%, Detune 0ct,
+  Pe < Env 0st, Pe Decay 600ms, Trigger Mode Trigger, Lowpass 22kHz + FRes 0% tekrar ediyor. Ayrıca Free Clip
+  In/Out Gain 0 ve Obliterate Input/Output Level 0dB var. Nötr listeye alınıp alınmayacağına Numan karar verecek.
+  Koşullu kural fikri: Pe < Env 0 ise Pe Decay de yazılmasın.
+- Skala: 29.11 14:04'te `ppal-connect` Zug için "A Harmonic Minor" döndürdü; aynı gün 15:00'ten sonra hem `connect`
+  hem `read-live-set` "C Major" döndürüyor. İkisi de aynı Live alanını okuyor, hub doğru kaynakta. Fark Live'daki
+  set skalasının değişmiş olmasından olabilir; Live'da kontrol edilecek.
 
 ## Dersler
 
@@ -104,15 +188,14 @@ Tool'lar: `ping`, `generate_sound`, `search_library`, `list_tag_rules`, `rate_so
 - Kredi sorun değil: 3.7 sn'lik üç ses 17 kredi yedi (free plan 10.000/ay).
 - Free planda üretilenler ticari kullanılamaz (atıf zorunlu). Yayınlanacak parçalar için ücretli planda üretilmeli; ücretli dönemde üretilenin hakları plan düşürülse de kalır.
 - **Producer Pal MCP'si sohbet için pahalı:** tek EQ Eight ~80 parametre döküyor (çoğu kapalı bant),
-  `ppal-connect` her çağrıda uzun bir kılavuz döküyor. 50 track'lik Zug'un ham verisi ~1.4 milyon karakter;
-  kompakt rapor ~35 bin (key), ~8 bin (sadece zincirler). Hub REST'ten okuyunca bu maliyet sohbete girmiyor.
+  `ppal-connect` her çağrıda uzun bir kılavuz döküyor. Hub REST'ten okuyunca bu maliyet sohbete girmiyor.
 - Producer Pal parametre için default değer vermiyor (Live API'deki `default_value`'yu açmıyor). Sadece
   `state: inactive` filtrelenebiliyor; default tablosu kurmak cihaz eklemeyi gerektirir, yapılmadı.
 - Parametre okuma yavaş: cihaz başına ~0.35 sn (Zug 283 cihaz, ~2 dk). Paralel istek hızlandırmıyor;
-  `paramSearch` (isimle filtre) de hızlandırmıyor. Live'ın yanıt süresi de oynuyor: aynı track listesi
-  okuması 3–7 sn arası sürdü.
+  `paramSearch` (isimle filtre) de hızlandırmıyor. Live meşgulken okumalar 2–3 kat yavaşlıyor.
 - **Claude.ai'den gelen tool çağrıları ~140 sn'de kesiliyor** (sohbet → PC köprüsü). Uzun işler arka planda
   çalışmalı, sohbet sadece başlatıp sonucu sonra okumalı.
+- Zug'da aynı adlı iki track var ("bosaltım pp"): track'leri adla eşlerken sıra numarası da gerekiyor.
 - Device On otomasyonlu cihazların açık/kapalı hali playhead'e göre değişir: "kaç cihaz kapalı" sayısı okuma
   anına bağlı (Zug: elle 21 kapalı/14 otomasyonlu, snapshot'ta 20/13; otomasyonsuz kapalı 7 her ikisinde aynı).
 - Elle okumada rack içleri gözden kaçıyor: KICK ROLL'un Instrument Rack'inde biri GHOST KICK'e, biri VOKAL'e
@@ -122,26 +205,23 @@ Tool'lar: `ping`, `generate_sound`, `search_library`, `list_tag_rules`, `rate_so
 ## Durum (29 Kasım 2026)
 
 - Çalışıyor: hub, ElevenLabs adaptörü (free plan), kütüphane (20 ses, puanlı), Ableton Places.
-- Çalışıyor: Producer Pal köprüsü (sadece okuma), `project_snapshot`, `project_diff` (Zug üzerinde doğrulandı,
-  `scripts/test_snapshot.py` ile).
-- Claude.ai'den ilk denemede tam okuma 140 sn sınırına takıldı; arka plan akışı, `project_report`, diff otomasyon
-  kuralı, nötr filtre ve audio muted sınıfı eklendi (diskteki snapshot'la test edildi).
-- Zug ölçümleri (29.11, Live boşta): chains 3.5–6.6 sn, ~8 bin karakter (mixer vol/send/çıkış yok); tam okuma
-  ~106 sn; rapor key ~33.5 bin, KICK GRP ~10 bin, full ~88 bin. Live meşgulken aynı okumalar 2–3 kat yavaşlıyor.
-- Açık: skala başlığı. Producer Pal (read-live-set ve connect) Zug için "C Major" döndürüyor; Live'da A Harmonic Minor
-  seçiliyse fark Producer Pal'da, kontrol edilecek.
-- Track Tool: ayrı bir tarayıcı aracı (.als okuma, WAV analizi, nota bulma), hub'a bağlı değil. Uzun vadede işlevleri hub'a taşınabilir; köprü aşamasında karar verilecek.
+- Çalışıyor: Producer Pal köprüsü (sadece okuma), arka plan snapshot, chains, status, report, diff (Zug'da
+  `scripts/test_snapshot.py` ile doğrulandı, sohbetten de denendi).
+- Zug ölçümleri: chains ~4–5 sn, cache 283/283 cihaz, 8 scene; tam okuma ~106 sn.
+- Track Tool: ayrı bir tarayıcı aracı (.als okuma, WAV analizi, nota bulma), hub'a bağlı değil. .als okuyucusu
+  snapshot sayesinde büyük ihtimalle gereksiz; WAV analizi ve nota bulma için karar sonra.
 
 ## Sıradaki adımlar
 
-1. Drum üreticisi: DD-Shooter ve Sonura Flow'u Ableton'da elle dene; iyi olanı hub'a bağlamanın yolunu düşün. Sonra Stable Audio 3.0 Small SFX (local).
-2. ElevenLabs Audio Isolation adaptörü: film/YouTube'dan alınan vokal sample'ları arka plandan temizlemek (imzayla doğrudan ilgili).
-3. Snapshot'ı kullanarak: mix kontrol listeleri (ör. kick ducking'e bağlı olmayan bas/pad), Track Tool işlevlerini
-   hub'a taşıma kararı.
-4. İleride: Eleven Music küçük testi, Voice Changer, çakışma analizi (FreqFriction), CLAP araması, Extensions SDK (Live 13).
+1. **Şablon konuşması:** zug + yakamoz'dan ortak düzeni çıkar, sonra default template (Producer Pal cihazı dahil).
+2. **Drum üreticisi denemeleri:** DD-Shooter / Sonura Flow elle; olmazsa Stable Audio 3.0 Small SFX.
+3. **ElevenLabs Audio Isolation adaptörü:** film/YouTube'dan alınan vokal sample'ları arka plandan temizlemek
+   (imzayla doğrudan ilgili).
+4. İleride: VST'ler, çakışma analizi (FreqFriction), Extensions SDK (Live 13); Eleven Music küçük testi, Voice
+   Changer, CLAP araması.
 
 ## Nasıl devam edilir
 
 - Sohbette: "Prod Asistanı'na devam" de; Claude bu dosyayı ve `ARASTIRMA.md`'yi okusun. Hub tool'ları Desktop açıkken sohbette çalışır.
 - Kod değişikliği: Claude Code'u `prod-asistani` klasöründe aç; `CLAUDE.md` ve bu dosya bağlamı verir.
-- Bu dosya her önemli karardan sonra güncellenir.
+- Bu dosya her önemli karardan sonra güncellenir; claude.ai'deki kopyası buradan yenilenir.

@@ -1,6 +1,7 @@
 # Prod Asistanı
 
 > Yeni bir oturuma başlarken önce docs/VIZYON.md'yi oku; vizyon, ilkeler, kararlar ve durum orada.
+> VIZYON.md source of truth'tur (claude.ai'deki kopyası aynası); çelişki olursa o kazanır.
 > Önemli bir karar ya da değişiklikten sonra VIZYON.md'deki Kararlar, Dersler ve Durum bölümlerini güncelle.
 
 Numan'ın kişisel müzik prodüksiyon asistanı. Windows, Ableton Live 12 Suite, hard techno / schranz.
@@ -111,8 +112,11 @@ Free planda üretilenlerin ticari kullanımı kısıtlı olabilir; yayınlanacak
   heartbeat 180 sn gelmezse kilit bayat sayılır. Snapshot önce `.tmp`'ye yazılır, sonra taşınır;
   sadece `<YYYYMMDD-HHMMSS>.json` adlı dosyalar tamamlanmış sayılır.
 - `detail="chains"` parametre okumaz. Device On otomasyonu, sidechain ve audio clip dosyaları o
-  set'in son tam snapshot'ından gelir (track adı + track içi cihaz path'i + tip eşleşmeli); yeni
-  cihazlar süre kaldıkça canlı okunur. Rapor bunu ve kaç cihazın bilinmediğini yazar.
+  set'in son tam snapshot'ından gelir (track adı + aynı adlılar arasındaki sıra no + track içi cihaz
+  path'i + tip eşleşmeli); yeni cihazlar süre kaldıkça canlı okunur. Rapor bunu ve kaç cihazın
+  bilinmediğini yazar. Mixer (vol/send/çıkış) chains'te okunmaz; scene sayısı `sceneCount`'tan.
+- Skala: Live'ın set skalası (`scale_mode`/`root_note`/`scale_name`); Producer Pal'ın `connect`'i de
+  aynı alanı okur. Scale modu kapalıysa alan gelmez, başlıkta skala yazılmaz.
 - Producer Pal default değer vermiyor: sadece `state: inactive` parametreler atılır.
   `detail="key"` cihaz başına `key_params` listesini yazar (default tablosu değil); tam liste JSON'da.
 - Nötr değerler (`neutral_values`): `key` raporunda Output/Out/Gain 0 dB, Pan/Balance merkez ve
