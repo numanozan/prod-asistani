@@ -2,18 +2,17 @@
 
 from __future__ import annotations
 
-import json
 import os
 from datetime import datetime
 
 import anyio
-from mcp.server.mcpserver import Context, MCPServer
+from mcp.server.mcpserver import MCPServer
 from pydantic import ConfigDict
 
 from adapters.base import GenerationError, GenerationRequest, SoundGenerator
 from adapters.elevenlabs_sfx import ElevenLabsSFX
 from adapters.producer_pal import BridgeError, ProducerPal, safe_set_name
-from hub import analysis, library, snapshot
+from hub import analysis, library, snapshot, snapshot_job
 
 
 def _load_env() -> None:
@@ -169,48 +168,89 @@ def list_tag_rules() -> dict:
     return {k: v for k, v in rules.items() if not k.startswith("_")}
 
 
-def take_snapshot(detail: str = "key", progress=None) -> tuple[str, str]:
-    """Snapshot al, diske yaz, (rapor, dosya yolu) döndür. Test script'i de bunu kullanır."""
-    if detail not in snapshot.DETAILS:
-        raise ValueError(f"detail şunlardan biri olmalı: {', '.join(snapshot.DETAILS)}")
-    snap = BRIDGE.snapshot(with_params=True, progress=progress)
-    proj = snap["project"]
-    path = snapshot.save(snap, safe_set_name(proj["name"]))
-    raw_chars = len(json.dumps(snap["raw"], ensure_ascii=False))
-    report = snapshot.compact_report(proj, saved_path=path, raw_chars=raw_chars, detail=detail,
-                                     calls=snap["raw"].get("calls"))
-    return report, str(path)
+def quick_snapshot() -> str:
+    """detail="chains": parametresiz hızlı okuma (senkron, hedef <10 sn), rapor döner.
+    Device On otomasyonu / sidechain / audio dosyaları o set'in son tam snapshot'ından alınır.
+    Diske snapshot olarak YAZILMAZ (diff ve project_report sadece tam snapshot'larla çalışır)."""
+    name = BRIDGE.set_name()
+    last = snapshot.latest_completed(safe_set_name(name))
+    cache = None
+    if last is not None:
+        cache = snapshot.load(last)["raw"]
+        cache["_saved_at"] = snapshot.age_text(last)
+    snap = BRIDGE.structure(cache)
+    notes = []
+    if snapshot_job.is_running():
+        notes.append("Arka planda tam okuma sürüyor: " + snapshot_job.running_text(
+            snapshot_job.read_status()) + ".")
+    return snapshot.compact_report(snap["project"], detail="chains", calls=snap["raw"].get("calls"),
+                                   notes=notes)
 
 
 @mcp.tool()
-async def project_snapshot(ctx: Context, detail: str = "key") -> str:
-    """Açık Live set'in tam ama sıkıştırılmış özeti (Producer Pal REST, SADECE OKUMA).
+async def project_snapshot(detail: str = "key") -> str:
+    """Açık Live set'i Producer Pal REST'ten okur (SADECE OKUMA).
 
-    Tam veri snapshots/<set>/<zaman>.json'a yazılır; sohbete kompakt rapor döner: grup ağacı,
-    her track'te cihaz zinciri (rack içleri dahil), parametreler, sidechain (kick ducking /
-    özel), muted track sınıfları, kapalı/otomasyonlu cihazlar. ~280 cihazlık set ~2 dk sürer.
-    detail: "key" (varsayılan, cihaz başına önemli parametreler), "full" (inactive olmayan tüm
-        parametreler, çok uzun), "chains" (sadece zincirler).
+    detail="chains": hızlı okuma (~5-10 sn), raporu HEMEN döner: grup ağacı, track'ler, cihaz
+        zincirleri (rack içleri dahil), Simpler sample'ı, mute, cihaz açık/kapalı. Parametre
+        okumaz; Device On otomasyonu ve sidechain son tam snapshot'tan gelir.
+    detail="key" / "full": tam okumayı (parametreler dahil, ~2 dk) ARKA PLANDA başlatır ve hemen
+        döner ("başladı" / "zaten çalışıyor, %X" / hata). İlerleme: project_snapshot_status().
+        Bitince rapor: project_report(detail="key" ya da "full"). Aynı anda tek okuma çalışır.
     """
-    def progress(done: int, total: int, label: str) -> None:
-        try:
-            anyio.from_thread.run(ctx.report_progress, done, total, label)
-        except Exception:
-            pass  # ilerleme bildirimi opsiyonel
-
+    if detail not in snapshot.DETAILS:
+        return f"HATA: detail şunlardan biri olmalı: {', '.join(snapshot.DETAILS)}"
     try:
-        report, _ = await anyio.to_thread.run_sync(lambda: take_snapshot(detail, progress))
+        if detail == "chains":
+            return await anyio.to_thread.run_sync(quick_snapshot)
+        return snapshot_job.start(ProducerPal())
     except (BridgeError, ValueError) as e:
         return f"HATA: {e}"
-    return report
+
+
+@mcp.tool()
+def project_snapshot_status() -> str:
+    """Arka plandaki tam okuma çalışıyor mu, yüzde kaç; son tamamlanan snapshot'ın zamanı ve
+    set adı; son hata. Live'a bağlanmaz."""
+    return snapshot_job.status_text()
+
+
+@mcp.tool()
+def project_report(detail: str = "key", track: str | None = None) -> str:
+    """En son TAMAMLANMIŞ snapshot'ın raporu, diskten, anında (Live'a bağlanmaz).
+
+    detail: "key" (varsayılan; cihaz başına önemli parametreler, nötr değerler atılmış),
+        "full" (inactive olmayan tüm parametreler, filtresiz, çok uzun), "chains" (sadece zincirler).
+    track: sadece o track (ör. "KICK GRP"); grupsa alt track'leriyle birlikte.
+    Arka planda yeni okuma sürüyorsa bunu ve hangi snapshot'ın kullanıldığını yazar.
+    """
+    if detail not in snapshot.DETAILS:
+        return f"HATA: detail şunlardan biri olmalı: {', '.join(snapshot.DETAILS)}"
+    last = snapshot.latest_completed()
+    if last is None:
+        return "HATA: henüz tamamlanmış snapshot yok. Önce project_snapshot() çalıştır."
+    st = snapshot_job.read_status()
+    notes = [f"Snapshot: {snapshot.age_text(last)}."]
+    if snapshot_job.is_running(st):
+        notes.append(f"DİKKAT: arka planda yeni okuma sürüyor ({snapshot_job.running_text(st)}); "
+                     f"bu rapor önceki snapshot'tan ({snapshot.snapshot_time(last):%H:%M:%S}).")
+    try:
+        data = snapshot.load(last)
+        return snapshot.compact_report(data["project"], saved_path=last, detail=detail,
+                                       track=track, notes=notes,
+                                       calls=data.get("raw", {}).get("calls"))
+    except ValueError as e:
+        return f"HATA: {e}"
 
 
 @mcp.tool()
 def project_diff(set_name: str | None = None) -> str:
-    """Bir set'in son iki snapshot'ını karşılaştırır, sadece değişenleri raporlar.
+    """Bir set'in son iki tamamlanmış snapshot'ını karşılaştırır, sadece değişenleri raporlar.
 
     Eklenen/silinen track ve cihaz, değişen parametre, mute, sidechain, mixer (vol/pan/send),
-    cihaz açık/kapalı. set_name boşsa en son snapshot alınan set. Live'a bağlanmaz, diskten okur.
+    cihaz açık/kapalı, otomasyon eklenmesi/kaldırılması. İki snapshot'ta da otomasyonlu olan
+    parametrelerin değer farkı (playhead'e bağlı) listelenmez, sonda tek satırda sayılır.
+    set_name boşsa en son snapshot alınan set. Live'a bağlanmaz, diskten okur.
     """
     try:
         old, new = snapshot.latest_two(safe_set_name(set_name) if set_name else None)

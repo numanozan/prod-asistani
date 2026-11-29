@@ -11,6 +11,8 @@ from __future__ import annotations
 import difflib
 import json
 import math
+import os
+import re
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -20,12 +22,18 @@ from hub.library import ROOT
 SNAPSHOT_DIR = ROOT / "snapshots"
 RULES_PATH = ROOT / "rules" / "snapshot.json"
 SEND_OFF_DB = -70  # Live'da send'in en alt değeri (-inf) Producer Pal'da -70 görünüyor
+SNAP_RE = re.compile(r"^\d{8}-\d{6}\.json$")  # tamamlanmış snapshot dosyası (.tmp'ler hariç)
 
 LEGEND = ("İşaretler: * = otomasyonlu (anlık değer yanıltıcı olabilir), "
           "[kapalı] = cihaz kapalı, otomasyonu yok; [oto-açılır] = şu an kapalı, Device On "
           "otomasyonlu; [oto-kapanır] = şu an açık, Device On otomasyonlu. "
           "Default değer verisi yok (Producer Pal açmıyor): inactive parametreler atıldı, "
-          "default'a eşit olanlar ATILAMADI. Tam liste JSON'da.")
+          "default'a eşit olanlar ATILAMADI. Nötr değerler (Output/Out/Gain 0dB, Pan merkez, "
+          "zaman tabanlı olmayan cihazda Dry/Wet 100%) yazılmadı. Tam liste JSON'da.")
+LEGEND_FULL = LEGEND.split(" Nötr değerler")[0] + " Tam liste JSON'da."
+LEGEND_CHAINS = ("İşaretler: [kapalı] = cihaz kapalı, otomasyonu yok; [oto-açılır] = şu an kapalı, "
+                 "Device On otomasyonlu; [oto-kapanır] = şu an açık, Device On otomasyonlu. "
+                 "Parametre yok (hızlı okuma).")
 
 
 def load_rules() -> dict:
@@ -35,22 +43,53 @@ def load_rules() -> dict:
 # --- kaydetme / yükleme ------------------------------------------------------------------------
 
 def save(snapshot: dict, set_folder: str) -> Path:
+    """Önce geçici dosyaya yaz, bitince taşı: yarım dosya asla snapshot sayılmaz."""
     folder = SNAPSHOT_DIR / set_folder
     folder.mkdir(parents=True, exist_ok=True)
     path = folder / f"{datetime.now():%Y%m%d-%H%M%S}.json"
-    path.write_text(json.dumps(snapshot, ensure_ascii=False, indent=1), encoding="utf-8")
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(snapshot, ensure_ascii=False, indent=1), encoding="utf-8")
+    os.replace(tmp, path)
     return path
 
 
-def latest_two(set_folder: str | None = None) -> tuple[Path, Path]:
+def snapshot_files(set_folder: str) -> list[Path]:
+    """Bir set'in tamamlanmış snapshot'ları, eskiden yeniye (sadece <YYYYMMDD-HHMMSS>.json)."""
+    folder = SNAPSHOT_DIR / set_folder
+    if not folder.is_dir():
+        return []
+    return sorted(f for f in folder.iterdir() if SNAP_RE.match(f.name))
+
+
+def latest_completed(set_folder: str | None = None) -> Path | None:
+    """En son tamamlanmış snapshot (set verilmezse tüm set'ler arasında)."""
     if not SNAPSHOT_DIR.exists():
-        raise ValueError("Henüz snapshot yok. Önce project_snapshot çalıştır.")
+        return None
+    folders = ([SNAPSHOT_DIR / set_folder] if set_folder
+               else [f for f in SNAPSHOT_DIR.iterdir() if f.is_dir()])
+    files = [f for folder in folders for f in snapshot_files(folder.name)]
+    return max(files, key=lambda f: f.stem) if files else None
+
+
+def snapshot_time(path: Path) -> datetime:
+    return datetime.strptime(path.stem, "%Y%m%d-%H%M%S")
+
+
+def age_text(path: Path) -> str:
+    """'zug, 29.11 15:32:02 (12 dk önce)'."""
+    t = snapshot_time(path)
+    mins = int((datetime.now() - t).total_seconds() // 60)
+    ago = "az önce" if mins < 1 else (f"{mins} dk önce" if mins < 120 else f"{mins // 60} saat önce")
+    return f"{path.parent.name}, {t:%d.%m %H:%M:%S} ({ago})"
+
+
+def latest_two(set_folder: str | None = None) -> tuple[Path, Path]:
     if set_folder is None:
-        folders = [f for f in SNAPSHOT_DIR.iterdir() if f.is_dir() and any(f.glob("*.json"))]
-        if not folders:
+        last = latest_completed()
+        if last is None:
             raise ValueError("Henüz snapshot yok. Önce project_snapshot çalıştır.")
-        set_folder = max(folders, key=lambda f: max(p.stat().st_mtime for p in f.glob("*.json"))).name
-    files = sorted((SNAPSHOT_DIR / set_folder).glob("*.json"))
+        set_folder = last.parent.name
+    files = snapshot_files(set_folder)
     if len(files) < 2:
         raise ValueError(f"'{set_folder}' için en az iki snapshot gerekli (var: {len(files)}).")
     return files[-2], files[-1]
@@ -151,6 +190,28 @@ def fmt_param(p: dict, rules: dict) -> str | None:
         return f"{short or name}{star}"
     val = fmt_value(p)
     return f"{short} {val}{star}" if short else f"{val}{star}"
+
+
+def is_neutral(p: dict, device_class: str, rules: dict) -> bool:
+    """rules/snapshot.json neutral_values: rapordan atılacak nötr değer mi?
+
+    Parametre adı TAM eşleşmeli (substring değil: "S/C Gain" "Gain" kuralına girmez).
+    Otomasyonlu parametre asla nötr sayılmaz. Sadece sohbet raporunu kısaltır; JSON'a dokunmaz.
+    """
+    if p.get("automation"):
+        return False
+    nv = rules.get("neutral_values") or {}
+    name, v, unit = p.get("name"), p.get("value"), p.get("unit")
+    if not isinstance(v, (int, float)) or isinstance(v, bool):
+        return False
+    if name in nv.get("zero_db", []) and unit == "dB" and v == 0:
+        return True
+    if name in nv.get("center_pan", []) and unit == "pan" and v == 0:
+        return True
+    if (name in nv.get("full_wet", []) and unit == "%" and v == 100
+            and device_class not in nv.get("keep_wet_devices", [])):
+        return True
+    return False
 
 
 def _short_dev(d: dict, rules: dict) -> str:
@@ -258,17 +319,20 @@ def _param_lines(track: dict, rules: dict, detail: str = "key") -> list[str]:
                 lines.append(f"{d['class']}: otomasyon {', '.join(autos)}")
             continue
         key = rules["key_params"].get(d["class"]) if detail == "key" else None
+        # nötr değer filtresi: sadece key; full her şeyi yazar
+        plist = ([p for p in d["params"] if not is_neutral(p, d["class"], rules)]
+                 if detail == "key" else d["params"])
         if detail == "key" and d["class"] == "EQ Eight":
             parts = _eq8_text(d)
         elif detail == "key" and "rack" in d["kind"]:
             # rack: sadece map'li macro'lar ve otomasyonlu olanlar
             mapped = set((d.get("macros") or {}).get("mapped") or [])
-            parts = [s for p in d["params"]
+            parts = [s for p in plist
                      if (p.get("automation") or (p["name"].startswith("Macro ")
                          and p["name"].split()[-1].isdigit() and int(p["name"].split()[-1]) in mapped))
                      and (s := fmt_param(p, rules))]
         else:
-            parts = [s for p in d["params"]
+            parts = [s for p in plist
                      if (key is None or p["name"] in key or p.get("automation"))
                      and (s := fmt_param(p, rules))]
         if not d.get("sidechain"):  # sidechain yoksa S/C ayarları anlamsız
@@ -357,8 +421,10 @@ def _short(cls: str) -> str:
     return {"Compressor": "comp", "Glue Compressor": "glue", "Gate": "gate"}.get(cls, cls)
 
 
-def sidechain_section(p: dict, rules: dict) -> list[str]:
-    scs = sidechains(p)
+def sidechain_section(p: dict, rules: dict, only: set[str] | None = None) -> list[str]:
+    """only: track adları verilirse sadece bunlara gelen ya da bunlardan çıkan sidechain'ler."""
+    scs = [s for s in sidechains(p)
+           if only is None or s["track"] in only or s["source"] in only]
     if not scs:
         return ["Sidechain yok."]
     count: dict[tuple, int] = {}
@@ -388,8 +454,19 @@ def sidechain_section(p: dict, rules: dict) -> list[str]:
     return lines
 
 
-def classify_muted(p: dict) -> dict[str, tuple[str, str]]:
-    """Muted track id -> (sınıf, gerekçe). Silme önerisi değil, sadece sınıflandırma."""
+SAME_SOURCE = "aynı kaynak dosyayı kullanıyor"
+MUTED_CLASSES = ("kontrol kanalı", SAME_SOURCE, "muhtemelen Ctrl+D yedeği", "kontrol et")
+
+
+def muted_tag(cls: tuple) -> str:
+    """Yapı ağacındaki etiket: 'aynı kaynak dosyayı kullanıyor: VOKAL' ya da sınıf adı."""
+    return f"{cls[0]}: {cls[2]}" if cls[0] == SAME_SOURCE else cls[0]
+
+
+def classify_muted(p: dict) -> dict[str, tuple]:
+    """Muted track id -> (sınıf, gerekçe[, eşleşen track]). Silme önerisi değil, sadece
+    sınıflandırma. Audio track'te aynı dosya = "aynı kaynak dosyayı kullanıyor" (orijinal kaynak
+    olabilir); MIDI/Simpler'da aynı sample ya da benzer zincir = "muhtemelen Ctrl+D yedeği"."""
     sources = {s["source_id"] for s in sidechains(p)}
     tracks = [t for t in p["tracks"] if not t["is_group"]]
     active = [t for t in tracks if not t["muted"]]
@@ -413,6 +490,11 @@ def classify_muted(p: dict) -> dict[str, tuple[str, str]]:
         mine, cm = samples(t), classes(t)
         same_sample = next(((a, sorted(mine & samples(a))[0]) for a in active
                             if mine & samples(a)), None)
+        if same_sample and t.get("type") == "audio":
+            # audio track: orijinal kaynak dosya da olabilir, yedek denmez
+            out[t["id"]] = (SAME_SOURCE, f"{same_sample[0]['name']}, dosya: {same_sample[1]}",
+                            same_sample[0]["name"])
+            continue
         if same_sample:
             out[t["id"]] = ("muhtemelen Ctrl+D yedeği",
                             f"{same_sample[0]['name']} ile aynı sample: {same_sample[1]}")
@@ -436,25 +518,79 @@ def classify_muted(p: dict) -> dict[str, tuple[str, str]]:
 DETAILS = ("key", "full", "chains")
 
 
+def select_tracks(p: dict, track: str) -> list[dict]:
+    """Ada göre track (büyük/küçük harf duyarsız); grupsa alt track'leriyle. Bulamazsa hata."""
+    want = track.strip().lower()
+    roots = [t for t in _all_tracks(p) if (t["name"] or "").strip().lower() == want]
+    if not roots:
+        names = [t["name"] for t in _all_tracks(p)]
+        close = difflib.get_close_matches(track, names, n=5, cutoff=0.4)
+        raise ValueError(f"'{track}' adlı track yok." + (f" Yakın: {', '.join(close)}" if close else ""))
+    return roots
+
+
+def _subtree_ids(p: dict, roots: list[dict]) -> set[str]:
+    children: dict[str | None, list[dict]] = {}
+    for t in p["tracks"]:
+        children.setdefault(t["group_id"], []).append(t)
+    out: set[str] = set()
+    stack = list(roots)
+    while stack:
+        t = stack.pop()
+        out.add(t["id"])
+        stack += children.get(t["id"], [])
+    return out
+
+
+def _cache_note(p: dict) -> str:
+    c = p.get("cache") or {}
+    src = c.get("from")
+    head = ("Hızlı okuma: parametre değerleri okunmadı. Device On otomasyonu, sidechain ve audio "
+            "clip dosyaları ")
+    if not src:
+        txt = head + "için tam snapshot yok; "
+    else:
+        txt = head + f"son tam snapshot'tan ({src}): {c.get('devices_from_cache')}/{c.get('devices')} cihaz; "
+    txt += f"{c.get('devices_live', 0)} yeni cihaz canlı okundu"
+    if c.get("devices_unknown"):
+        txt += f", {c['devices_unknown']} cihazda bu bilgiler BİLİNMİYOR"
+    if c.get("audio_tracks_unknown"):
+        txt += f", {c['audio_tracks_unknown']} audio track'in dosyaları bilinmiyor"
+    return txt + "."
+
+
 def compact_report(p: dict, *, saved_path: Path | None = None, raw_chars: int | None = None,
-                   detail: str = "key", calls: int | None = None) -> str:
-    """detail: "key" = cihaz başına önemli parametreler (rules/snapshot.json key_params),
-    "full" = inactive olmayan tüm parametreler, "chains" = sadece zincirler."""
+                   detail: str = "key", calls: int | None = None, track: str | None = None,
+                   notes: list[str] | None = None) -> str:
+    """detail: "key" = cihaz başına önemli parametreler (rules/snapshot.json key_params, nötr
+    değerler atılmış), "full" = inactive olmayan tüm parametreler (filtresiz), "chains" = sadece
+    zincirler. track: sadece o track (grupsa alt track'leriyle). notes: başlık altına satırlar."""
     if detail not in DETAILS:
         raise ValueError(f"detail şunlardan biri olmalı: {', '.join(DETAILS)}")
+    if p.get("mode") == "chains" and detail != "chains":
+        raise ValueError("Bu okuma hızlı moddaydı (parametre yok); sadece detail='chains'.")
     rules = load_rules()
     muted = classify_muted(p)
+    only_ids = _subtree_ids(p, select_tracks(p, track)) if track else None
+    only_names = ({t["name"] for t in _all_tracks(p) if t["id"] in only_ids}
+                  if only_ids is not None else None)
     lines: list[str] = []
     n_tracks = len(p["tracks"])
-    lines.append(f"# {p['name']} — {_fmt_num(p['tempo'])} BPM, {p['time_signature']}, {p.get('scale')}"
+    scale = f", {p['scale']}" if p.get("scale") else ""
+    lines.append(f"# {p['name']} — {_fmt_num(p['tempo'])} BPM, {p['time_signature']}{scale}"
                  f" | {n_tracks} track, {len(p['returns'])} return, {p['scenes']} scene, "
                  f"{len(p['locators'])} locator")
-    if p.get("locators"):
+    if track:
+        lines.append(f"Sadece: {track} ({len(only_ids)} track)")
+    lines += notes or []
+    if p.get("locators") and not track:
         lines.append("Locator: " + ", ".join(f"{l['name']} {l['time']}" for l in p["locators"]))
     if saved_path:
         lines.append(f"Tam JSON: {saved_path}")
-    lines.append(LEGEND)
-    if not p.get("params_read", True):
+    lines.append(LEGEND_CHAINS if detail == "chains" else LEGEND_FULL if detail == "full" else LEGEND)
+    if p.get("mode") == "chains":
+        lines.append(_cache_note(p))
+    elif not p.get("params_read", True):
         lines.append("DİKKAT: parametreler okunmadı (hızlı mod): sidechain, otomasyon ve "
                      "parametre satırları yok.")
     lines.append("")
@@ -475,7 +611,7 @@ def compact_report(p: dict, *, saved_path: Path | None = None, raw_chars: int | 
             tags.append(t["type"])
         if t["muted"]:
             cls = muted.get(t["id"])
-            tags.append(f"MUTED: {cls[0]}" if cls else "MUTED")
+            tags.append(f"MUTED: {muted_tag(cls)}" if cls else "MUTED")
         if t.get("state") and t["state"] not in ("muted",):
             tags.append(t["state"])
         if t.get("output") and t["output"] not in ("Main", "Master") and not t["group_id"]:
@@ -493,25 +629,32 @@ def compact_report(p: dict, *, saved_path: Path | None = None, raw_chars: int | 
         for child in by_group.get(t["id"], []):
             emit(child, depth + 1)
 
-    for t in by_group.get(None, []):
-        emit(t, 0)
-    for t in p["returns"] + ([p["main"]] if p.get("main") else []):
-        emit({**t, "group_id": None}, 0)
+    if only_ids is None:
+        for t in by_group.get(None, []):
+            emit(t, 0)
+        for t in p["returns"] + ([p["main"]] if p.get("main") else []):
+            emit({**t, "group_id": None}, 0)
+    else:
+        # seçilen kökler (alt track'leri emit içinde gelir); başka seçili grubun altındakiler atlanır
+        for t in _all_tracks(p):
+            if t["id"] in only_ids and t.get("group_id") not in only_ids:
+                emit({**t, "group_id": None} if t["kind"] != "track" else t, 0)
 
     lines.append("")
     lines.append("## Sidechain")
-    lines += sidechain_section(p, rules)
+    lines += sidechain_section(p, rules, only_names)
 
     lines.append("")
-    lines.append("## Muted track'ler")
+    lines.append("## Muted track'ler (sınıflandırma, silme önerisi değil)")
     names = {t["id"]: t["name"] for t in p["tracks"]}
     groups: dict[str, list[str]] = {}
-    for tid, (cls, why) in muted.items():
-        groups.setdefault(cls, []).append(f"{names[tid]} ({why})")
-    for cls in ("kontrol kanalı", "muhtemelen Ctrl+D yedeği", "kontrol et"):
+    shown = {tid: c for tid, c in muted.items() if only_ids is None or tid in only_ids}
+    for tid, cls in shown.items():
+        groups.setdefault(cls[0], []).append(f"{names[tid]} ({cls[1]})")
+    for cls in MUTED_CLASSES:
         if groups.get(cls):
             lines.append(f"{cls}: " + "; ".join(groups[cls]))
-    if not muted:
+    if not shown:
         lines.append("Yok.")
 
     lines.append("")
@@ -520,6 +663,8 @@ def compact_report(p: dict, *, saved_path: Path | None = None, raw_chars: int | 
     vst = set()
     n_dev = 0
     for t in _all_tracks(p):
+        if only_ids is not None and t["id"] not in only_ids:
+            continue
         for d, _ in _walk(t["devices"]):
             n_dev += 1
             st = device_status(d)
@@ -563,22 +708,24 @@ def _num_changed(a: Any, b: Any) -> bool:
     return a != b
 
 
-def _diff_devices(old: list[dict], new: list[dict], where: str, rules: dict, out: list[str]) -> None:
+def _diff_devices(old: list[dict], new: list[dict], where: str, rules: dict, out: list[str],
+                  auto: _AutoCount | None = None) -> None:
     """İki cihaz listesini sınıf sırasına göre hizala, eklenen/silinen/değişeni yaz."""
+    auto = auto if auto is not None else _AutoCount()
     a = [d["class"] + "|" + d["name"] for d in old]
     b = [d["class"] + "|" + d["name"] for d in new]
     sm = difflib.SequenceMatcher(a=a, b=b, autojunk=False)
     for op, i1, i2, j1, j2 in sm.get_opcodes():
         if op == "equal":
             for d_old, d_new in zip(old[i1:i2], new[j1:j2]):
-                _diff_device(d_old, d_new, where, rules, out)
+                _diff_device(d_old, d_new, where, rules, out, auto)
             continue
         if op == "replace" and (i2 - i1) == (j2 - j1):
             # aynı yerde farklı ad/sınıf: aynı sınıfsa yeniden adlandırma say
             for d_old, d_new in zip(old[i1:i2], new[j1:j2]):
                 if d_old["class"] == d_new["class"]:
                     out.append(f"{where}: {d_old['name']} → adı {d_new['name']} oldu")
-                    _diff_device(d_old, d_new, where, rules, out)
+                    _diff_device(d_old, d_new, where, rules, out, auto)
                 else:
                     out.append(f"{where}: - {d_old['name']}  + {d_new['name']}")
             continue
@@ -590,11 +737,28 @@ def _diff_devices(old: list[dict], new: list[dict], where: str, rules: dict, out
             out.append(f"{where}: + cihaz eklendi: {_device_label(d, rules)} ({before} sonrası)")
 
 
-def _diff_device(a: dict, b: dict, where: str, rules: dict, out: list[str]) -> None:
+class _AutoCount:
+    """İki snapshot'ta da otomasyonlu olup değeri farklı okunan parametre sayısı.
+    Bu fark playhead'in konumuna bağlıdır, gerçek değişiklik sayılmaz."""
+
+    def __init__(self) -> None:
+        self.n = 0
+
+
+def _diff_device(a: dict, b: dict, where: str, rules: dict, out: list[str],
+                 auto: _AutoCount | None = None) -> None:
+    auto = auto if auto is not None else _AutoCount()
     label = f"{where} / {b['name']}"
-    sa, sb = device_status(a), device_status(b)
-    if a["on"] != b["on"] or sa != sb:
-        out.append(f"{label}: durum {sa or 'açık'} → {sb or 'açık'}")
+    oa, ob = bool(_device_on_auto(a)), bool(_device_on_auto(b))
+    if oa != ob:
+        out.append(f"{label}: Device On otomasyonu {'eklendi' if ob else 'kalktı'}"
+                   f" ({'açık' if a['on'] else 'kapalı'} → {'açık' if b['on'] else 'kapalı'})")
+    elif a["on"] != b["on"]:
+        if oa:  # ikisinde de otomasyonlu: açık/kapalı playhead'e bağlı
+            auto.n += 1
+        else:
+            out.append(f"{label}: durum {'açık' if a['on'] else 'kapalı'} → "
+                       f"{'açık' if b['on'] else 'kapalı'}")
     if a.get("sample") != b.get("sample"):
         out.append(f"{label}: sample {_sample_name(a.get('sample'))} → {_sample_name(b.get('sample'))}")
     sca, scb = a.get("sidechain"), b.get("sidechain")
@@ -617,14 +781,20 @@ def _diff_device(a: dict, b: dict, where: str, rules: dict, out: list[str]) -> N
         q = pa.get(k)
         if q is None or p["name"] == "Device On":
             continue
-        if _num_changed(q.get("value"), p.get("value")):
-            star = "*" if p.get("automation") else ""
-            changes.append(f"{rules['param_short'].get(p['name'], p['name']) or p['name']} "
-                           f"{fmt_value(q)} → {fmt_value(p)}{star}")
+        short = rules['param_short'].get(p['name'], p['name']) or p['name']
+        aq, ap = bool(q.get("automation")), bool(p.get("automation"))
+        value_changed = _num_changed(q.get("value"), p.get("value"))
+        if aq != ap:  # otomasyon eklendi/kalktı: gerçek değişiklik
+            txt = f"{p['name']} otomasyon {'eklendi' if ap else 'kalktı'}"
+            if value_changed:
+                txt += f" ({fmt_value(q)} → {fmt_value(p)})"
+            changes.append(txt)
+        elif value_changed and aq:  # ikisinde de otomasyonlu: playhead'e bağlı
+            auto.n += 1
+        elif value_changed:
+            changes.append(f"{short} {fmt_value(q)} → {fmt_value(p)}")
         elif q.get("state") != p.get("state"):
             changes.append(f"{p['name']} {q.get('state') or 'active'} → {p.get('state') or 'active'}")
-        elif bool(q.get("automation")) != bool(p.get("automation")):
-            changes.append(f"{p['name']} otomasyon {'eklendi' if p.get('automation') else 'kalktı'}")
     if changes:
         out.append(f"{label}: " + ", ".join(changes))
     for key in ("chains", "return_chains", "drum_pads"):
@@ -635,7 +805,8 @@ def _diff_device(a: dict, b: dict, where: str, rules: dict, out: list[str]) -> N
         for name in cb.keys() - ca.keys():
             out.append(f"{label}: + chain eklendi: {name}: {chain_text(cb[name]['devices'], rules)}")
         for name in ca.keys() & cb.keys():
-            _diff_devices(ca[name]["devices"], cb[name]["devices"], f"{label}>{name}", rules, out)
+            _diff_devices(ca[name]["devices"], cb[name]["devices"], f"{label}>{name}", rules, out,
+                          auto)
 
 
 def _resolve_sidechains(p: dict) -> None:
@@ -648,14 +819,24 @@ def _resolve_sidechains(p: dict) -> None:
                                                           f"id {d['sidechain']['source_id']}")
 
 
-def diff(old: dict, new: dict) -> list[str]:
+def diff(old: dict, new: dict, auto: _AutoCount | None = None) -> list[str]:
+    """Gerçek değişiklikler. İki snapshot'ta da otomasyonlu olan parametrelerin (Device On,
+    mixer vol/pan, tempo dahil) değer farkı listelenmez, `auto.n`'de sayılır: playhead'e bağlı.
+    Otomasyon eklenmesi/kaldırılması gerçek değişikliktir ve listelenir."""
+    auto = auto if auto is not None else _AutoCount()
     rules = load_rules()
     _resolve_sidechains(old)
     _resolve_sidechains(new)
     out: list[str] = []
+    set_auto_a, set_auto_b = set(old.get("set_automation") or []), set(new.get("set_automation") or [])
     for k in ("tempo", "time_signature", "scale"):
         if old.get(k) != new.get(k):
+            if k == "tempo" and "tempo" in set_auto_a and "tempo" in set_auto_b:
+                auto.n += 1
+                continue
             out.append(f"Set: {k} {old.get(k)} → {new.get(k)}")
+    for k in sorted(set_auto_a ^ set_auto_b):
+        out.append(f"Set: {k} otomasyonu {'eklendi' if k in set_auto_b else 'kalktı'}")
     lo = {l["name"] for l in old.get("locators", [])}
     ln = {l["name"] for l in new.get("locators", [])}
     if lo != ln:
@@ -671,16 +852,25 @@ def diff(old: dict, new: dict) -> list[str]:
     for k in [k for k in tb if k in ta]:
         a, b = ta[k], tb[k]
         where = b["name"]
+        ma, mb = set(a.get("mixer_automation") or []), set(b.get("mixer_automation") or [])
+        for m in sorted(ma ^ mb):
+            out.append(f"{where}: mixer {m} otomasyonu {'eklendi' if m in mb else 'kalktı'}")
         if a["muted"] != b["muted"]:
             out.append(f"{where}: {'MUTE edildi' if b['muted'] else 'mute kaldırıldı'}")
         ga, gb = names_a.get(a["group_id"]), names_b.get(b["group_id"])
         if ga != gb:
             out.append(f"{where}: grup {ga or '-'} → {gb or '-'}")
         if _num_changed(a.get("volume_db"), b.get("volume_db")):
-            out.append(f"{where}: vol {_fmt_num(a['volume_db'])} → {_fmt_num(b['volume_db'])}dB")
+            if "gainDb" in ma and "gainDb" in mb:
+                auto.n += 1
+            else:
+                out.append(f"{where}: vol {_fmt_num(a['volume_db'])} → {_fmt_num(b['volume_db'])}dB")
         if _num_changed(a.get("pan"), b.get("pan")):
-            out.append(f"{where}: pan {fmt_value({'value': a['pan'], 'unit': 'pan'})} → "
-                       f"{fmt_value({'value': b['pan'], 'unit': 'pan'})}")
+            if "pan" in ma and "pan" in mb:
+                auto.n += 1
+            else:
+                out.append(f"{where}: pan {fmt_value({'value': a['pan'], 'unit': 'pan'})} → "
+                           f"{fmt_value({'value': b['pan'], 'unit': 'pan'})}")
         sa = {s["return"]: s["db"] for s in a.get("sends") or []}
         for s in b.get("sends") or []:
             if _num_changed(sa.get(s["return"]), s["db"]):
@@ -690,14 +880,20 @@ def diff(old: dict, new: dict) -> list[str]:
         if a.get("arr_clips") != b.get("arr_clips") or a.get("session_clips") != b.get("session_clips"):
             out.append(f"{where}: clip arr {a.get('arr_clips')}→{b.get('arr_clips')}, "
                        f"ses {a.get('session_clips')}→{b.get('session_clips')}")
-        _diff_devices(a["devices"], b["devices"], where, rules, out)
+        _diff_devices(a["devices"], b["devices"], where, rules, out, auto)
     return out
+
+
+def diff_projects(old: dict, new: dict, head: str) -> str:
+    auto = _AutoCount()
+    changes = diff(old, new, auto)
+    tail = (f"Otomasyonlu, playhead'e bağlı değer farkı: {auto.n} parametre "
+            "(gerçek değişiklik sayılmadı)")
+    if not changes:
+        return head + "\nDeğişiklik yok.\n" + tail
+    return head + f" ({len(changes)} değişiklik)\n" + "\n".join(changes) + "\n" + tail
 
 
 def diff_report(old_path: Path, new_path: Path) -> str:
     old, new = load(old_path)["project"], load(new_path)["project"]
-    changes = diff(old, new)
-    head = f"# Diff {old['name']}: {old_path.stem} → {new_path.stem}"
-    if not changes:
-        return head + "\nDeğişiklik yok."
-    return head + f" ({len(changes)} değişiklik)\n" + "\n".join(changes)
+    return diff_projects(old, new, f"# Diff {old['name']}: {old_path.stem} → {new_path.stem}")

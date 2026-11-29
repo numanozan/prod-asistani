@@ -67,6 +67,15 @@
   },
   "_key_not": "detail='key' (varsayılan) iken bu cihazlarda sadece bu parametreler yazılır; listede olmayan cihazlarda inactive olmayan her parametre. Otomasyonlu parametreler her zaman yazılır. Bu default tablosu DEĞİL, sadece hangi ayarların özete gireceğinin listesi; tam liste her zaman JSON'da.",
 
+  "neutral_values": {
+    "zero_db": ["Output", "Out", "Gain"],
+    "center_pan": ["Pan", "Balance"],
+    "full_wet": ["Dry/Wet", "Dry Wet"],
+    "keep_wet_devices": ["Reverb", "Hybrid Reverb", "Delay", "Echo", "Grain Delay", "Filter Delay",
+                         "Chorus-Ensemble", "Phaser-Flanger", "Spectral Time", "Beat Repeat"]
+  },
+  "_neutral_not": "Sadece detail='key' sohbet raporundan atılan parametre SATIRLARI (cihaz asla atılmaz; JSON'a dokunulmaz; detail='full' filtresiz). Ad TAM eşleşmeli: 'Gain' kuralı 'S/C Gain', '1 Gain A', 'Gain Reduction'ı yakalamaz. zero_db: değer tam 0 dB; center_pan: değer tam 0 (merkez); full_wet: değer tam 100%, ama keep_wet_devices'taki zaman tabanlı cihazlarda Dry/Wet her zaman yazılır. Otomasyonlu parametre her zaman yazılır. Makeup listede yok, yazılır.",
+
   "drop_params": ["Device On", "S/C Listen"],
   "_drop_not": "Raporda hiç yazılmayan parametreler (Device On cihaz durumu olarak ayrıca gösterilir)."
 }

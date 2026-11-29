@@ -20,6 +20,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import time
 import urllib.error
 import urllib.request
 from collections.abc import Callable
@@ -31,6 +32,12 @@ DEFAULT_URL = "http://localhost:3350"
 READ_TOOLS = frozenset({"ppal-read-live-set", "ppal-read-track", "ppal-read-device"})
 BATCH = 20  # bir istekte okunan path sayısı
 MAX_PARAMS_PAGE = 200  # Producer Pal bir okumada en fazla bu kadar parametre verir
+SC_LIVE_BUDGET = 30  # hızlı okumada cache'te olmayan cihazlardan en fazla bu kadarı canlı okunur
+LIVE_DEADLINE_S = 6.0  # hızlı okumada bu süre geçtiyse ek (canlı) okuma yapılmaz
+LIVE_CHUNK = 5
+# Sidechain girişi olan cihaz sınıfları (hızlı okumada sadece bunlarda sidechain aranır)
+SIDECHAIN_CLASSES = frozenset({"Compressor", "Glue Compressor", "Gate", "Auto Filter",
+                               "Multiband Dynamics", "Vocoder"})
 
 
 class BridgeError(RuntimeError):
@@ -88,27 +95,39 @@ class ProducerPal:
     # --- okuma -----------------------------------------------------------------------------
 
     def read_raw(self, with_params: bool = True, progress: Progress | None = None) -> dict[str, Any]:
-        """Set'i baştan sona oku. Sadece okuma çağrıları yapılır.
+        """Set'i baştan sona oku (tam okuma). Sadece okuma çağrıları yapılır.
 
-        with_params=False: parametreler okunmaz (yaklaşık 10 kat hızlı; parametre okuma cihaz
-        başına ~0.35 sn, 280 cihazlık set ~2 dk).
+        Parametre okuma cihaz başına ~0.35 sn, 280 cihazlık set ~2 dk; bu yüzden hub tam okumayı
+        arka planda çalıştırır. progress(yüzde, 100, aşama) çağrılır.
         """
         self.calls = 0
+
+        def pct(v: int, label: str) -> None:
+            if progress:
+                progress(v, 100, label)
+
+        pct(0, "set")
         live_set = self._call("ppal-read-live-set", {"include": ["*"]})
         track_paths = ([t["path"] for t in live_set.get("tracks", [])]
                        + [t["path"] for t in live_set.get("returnTracks", [])] + ["mt"])
 
+        pct(3, "track'ler")
         tracks = self._read_many("ppal-read-track", track_paths, {"include": ["devices"]})
 
         # Kas içi cihaz ağacı (rack chain'leri, drum pad'ler, return chain'ler, Simpler sample'ı)
+        pct(6, "cihaz ağacı")
         top_devices = [d["path"] for t in tracks.values() for d in t.get("devices", [])]
         trees = self._read_many("ppal-read-device", top_devices, {
             "include": ["chains", "drum-pads", "return-chains", "sample"], "maxDepth": 9})
 
         # Her cihazın parametreleri (sadece adreslenen cihazın kendi parametreleri gelir)
         all_paths = [p for tree in trees.values() for p in _device_paths(tree)]
+
+        def param_progress(done: int, total: int, label: str) -> None:
+            pct(10 + int(80 * done / max(total, 1)), label)
+
         params = (self._read_many("ppal-read-device", all_paths, {"include": ["param-values"]},
-                                  progress, "parametreler") if with_params else {})
+                                  param_progress, "parametreler") if with_params else {})
         for path, dev in list(params.items()):  # 200'den fazla parametre varsa sayfala
             while "paramOffset" in (dev.get("detail") or "") and dev.get("paramCount"):
                 offset = len(dev["parameters"])
@@ -122,33 +141,169 @@ class ProducerPal:
                 dev["parameters"].extend(more["parameters"])
                 dev["detail"] = more.get("detail")
 
-        # Muted track'lerin ve audio track'lerin clip dosyaları (Ctrl+D yedeği tespiti için)
+        # Audio track'lerin clip dosyaları (muted track sınıflandırması için)
+        pct(90, "clip dosyaları")
         audio_paths = [t["path"] for t in live_set.get("tracks", []) if t.get("type") == "audio"
                        and not t.get("isGroup")]
         clips = self._read_many("ppal-read-track", audio_paths, {
             "include": ["arrangement-clips", "session-clips", "sample"]}) if audio_paths else {}
+        pct(100, "bitti")
 
-        return {"live_set": live_set, "tracks": tracks, "device_trees": trees,
+        return {"mode": "full", "live_set": live_set, "tracks": tracks, "device_trees": trees,
                 "device_params": params, "clips": clips, "calls": self.calls}
+
+    def read_structure(self, cache: dict[str, Any] | None = None,
+                       live_budget: int = SC_LIVE_BUDGET,
+                       live_deadline_s: float = LIVE_DEADLINE_S) -> dict[str, Any]:
+        """Hızlı okuma (detail="chains"): parametre değerleri OKUNMAZ.
+
+        Canlı okunanlar: set + track listesi (grup, mute, locator) ve her track'in cihaz ağacı
+        (rack içleri, drum pad'ler, Simpler sample'ı, açık/kapalı). Track'ler ayrıca okunmaz:
+        cihaz path'leri live set'teki deviceCount'tan kurulur (t3/d0..dN).
+
+        Parametre gerektiren üç bilgi (Device On otomasyonu, sidechain kaynağı/kanalı, audio
+        clip dosyaları) cihaz başına ~0.3 sn sürdüğü için (paramSearch filtresi de hızlandırmıyor)
+        `cache`ten (son tam snapshot'ın raw'ı) alınır: track ADI + track içi cihaz path'i +
+        cihaz tipi eşleşmeli. Cache'te karşılığı olmayan (yeni) cihazlar canlı okunur, en fazla
+        `live_budget` tane ve sadece okuma başlayalı `live_deadline_s` geçmediyse; gerisi
+        "bilinmiyor" sayılır.
+        """
+        started = time.monotonic()
+        self.calls = 0
+        live_set = self._call("ppal-read-live-set", {"include": ["tracks", "locators"]})
+        all_tracks = (live_set.get("tracks", []) + live_set.get("returnTracks", [])
+                      + ([live_set["mainTrack"]] if live_set.get("mainTrack") else []))
+        top = [f"{t['path']}/d{j}" for t in all_tracks for j in range(t.get("deviceCount") or 0)]
+        trees = self._read_many("ppal-read-device", top, {
+            "include": ["chains", "drum-pads", "return-chains", "sample"], "maxDepth": 9})
+        tracks = {t["path"]: {**t, "devices": [trees.get(p, {"path": p}) for p in top
+                                               if p.split("/", 1)[0] == t["path"]]}
+                  for t in all_tracks}
+
+        types = {p: d.get("type", "") for tree in trees.values() for p, d in _device_nodes(tree)}
+        old = _CacheIndex(cache) if cache else None
+        params: dict[str, dict] = {}
+        missing: list[str] = []
+        for path, typ in types.items():
+            hit = old.device(live_set, path, typ) if old else None
+            if hit is None:
+                missing.append(path)
+                continue
+            params[path] = {"type": typ, "parameters": [
+                p for p in hit.get("parameters") or []
+                if p.get("name") == "Device On" or p.get("name", "").startswith("sidechain")]}
+        from_cache = len(params)
+
+        # Cache'te olmayan cihazlar: süre kaldıkça canlı oku (önce sidechain'li sınıflar)
+        def time_left() -> bool:
+            return time.monotonic() - started < live_deadline_s
+
+        missing.sort(key=lambda p: _split_type(types[p])[1] not in SIDECHAIN_CLASSES)
+        live_read: list[str] = []
+        for i in range(0, min(len(missing), live_budget), LIVE_CHUNK):
+            if not time_left():
+                break
+            chunk = missing[i:i + LIVE_CHUNK]
+            on = self._read_many("ppal-read-device", chunk,
+                                 {"paramSearch": "Device On", "include": ["param-values"]})
+            sc_paths = [p for p in chunk if _split_type(types[p])[1] in SIDECHAIN_CLASSES]
+            sc = self._read_many("ppal-read-device", sc_paths, {
+                "paramSearch": "sidechain", "include": ["param-values"]}) if sc_paths else {}
+            for path in chunk:
+                params[path] = {"type": types[path], "parameters": (
+                    (sc.get(path) or {}).get("parameters", [])
+                    + (on.get(path) or {}).get("parameters", []))}
+            live_read += chunk
+        skipped = missing[len(live_read):]
+
+        clips: dict[str, dict] = {}
+        new_audio = []
+        for t in live_set.get("tracks", []):
+            if t.get("type") != "audio" or t.get("isGroup"):
+                continue
+            hit = old.clips(t["name"]) if old else None
+            if hit is None:
+                new_audio.append(t["path"])
+            else:
+                clips[t["path"]] = hit
+        while new_audio and time_left():
+            clips.update(self._read_many("ppal-read-track", new_audio[:1], {
+                "include": ["arrangement-clips", "session-clips", "sample"]}))
+            new_audio = new_audio[1:]
+
+        return {"mode": "chains", "live_set": live_set, "tracks": tracks, "device_trees": trees,
+                "device_params": params, "clips": clips, "calls": self.calls,
+                "cache": {"from": (cache or {}).get("_saved_at"), "devices": len(types),
+                          "devices_from_cache": from_cache, "devices_live": len(live_read),
+                          "devices_unknown": len(skipped), "audio_tracks_unknown": len(new_audio)}}
+
+    def set_name(self) -> str:
+        """Açık set'in adı (hızlı, ~0.2 sn): köprü ayakta mı kontrolü için de kullanılır."""
+        return self._call("ppal-read-live-set", {}).get("name") or "untitled"
 
     def snapshot(self, with_params: bool = True, progress: Progress | None = None) -> dict[str, Any]:
         raw = self.read_raw(with_params, progress)
         return {"raw": raw, "project": normalize(raw)}
 
+    def structure(self, cache: dict[str, Any] | None = None) -> dict[str, Any]:
+        raw = self.read_structure(cache)
+        return {"raw": raw, "project": normalize(raw)}
+
+
+class _CacheIndex:
+    """Son tam snapshot'ın raw'ında track ADI ile arama (track path'leri değişebilir)."""
+
+    def __init__(self, raw: dict[str, Any]) -> None:
+        ls = raw.get("live_set") or {}
+        self.path_by_name: dict[str, str] = {}
+        for t in (ls.get("tracks", []) + ls.get("returnTracks", [])
+                  + ([ls["mainTrack"]] if ls.get("mainTrack") else [])):
+            self.path_by_name.setdefault(t.get("name"), t["path"])
+        self.params = raw.get("device_params") or {}
+        self.raw_clips = raw.get("clips") or {}
+
+    def device(self, live_set: dict, path: str, typ: str) -> dict | None:
+        track_path, rest = path.split("/", 1)
+        old_track = self.path_by_name.get(_track_name(live_set, track_path))
+        if old_track is None:
+            return None
+        hit = self.params.get(f"{old_track}/{rest}")
+        if not hit or hit.get("type") != typ:
+            return None
+        return hit
+
+    def clips(self, track_name: str) -> dict | None:
+        old_track = self.path_by_name.get(track_name)
+        return self.raw_clips.get(old_track) if old_track else None
+
+
+def _track_name(live_set: dict, track_path: str) -> str | None:
+    if track_path == "mt":
+        return (live_set.get("mainTrack") or {}).get("name")
+    for t in live_set.get("tracks", []) + live_set.get("returnTracks", []):
+        if t["path"] == track_path:
+            return t.get("name")
+    return None
+
 
 # --- normalize ---------------------------------------------------------------------------------
 
-def _device_paths(node: dict) -> list[str]:
-    """Bir cihaz ağacındaki tüm cihaz path'leri (kendisi + chain/pad içindekiler)."""
-    out = [node["path"]] if node.get("path") and node.get("type") != "chain" else []
+def _device_nodes(node: dict):
+    """(path, cihaz düğümü) çiftleri: kendisi + chain/pad içindekiler."""
+    if node.get("path") and node.get("type") != "chain":
+        yield node["path"], node
     for key in ("chains", "returnChains", "drumPads"):
         for chain in node.get(key) or []:
             for sub in chain.get("chains") or []:  # drum pad -> layer chain'leri
                 for dev in sub.get("devices") or []:
-                    out += _device_paths(dev)
+                    yield from _device_nodes(dev)
             for dev in chain.get("devices") or []:
-                out += _device_paths(dev)
-    return out
+                yield from _device_nodes(dev)
+
+
+def _device_paths(node: dict) -> list[str]:
+    """Bir cihaz ağacındaki tüm cihaz path'leri (kendisi + chain/pad içindekiler)."""
+    return [p for p, _ in _device_nodes(node)]
 
 
 def _split_type(type_str: str) -> tuple[str, str]:
@@ -265,7 +420,9 @@ def normalize(raw: dict[str, Any]) -> dict[str, Any]:
         "locators": [{"name": loc.get("name"), "time": loc.get("time")}
                      for loc in ls.get("locators") or []],
         "set_automation": ls.get("automation") or [],
-        "params_read": bool(params),
+        "params_read": raw.get("mode", "full") == "full" and bool(params),
+        "mode": raw.get("mode", "full"),
+        "cache": raw.get("cache"),
         "tracks": tracks,
         "returns": returns,
         "main": main,
