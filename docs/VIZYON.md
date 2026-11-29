@@ -126,8 +126,10 @@ Tool'lar: `ping`, `generate_sound`, `search_library`, `list_tag_rules`, `rate_so
   `scripts/test_snapshot.py` ile).
 - Claude.ai'den ilk denemede tam okuma 140 sn sınırına takıldı; arka plan akışı, `project_report`, diff otomasyon
   kuralı, nötr filtre ve audio muted sınıfı eklendi (diskteki snapshot'la test edildi).
-- Açık: chains Zug'da ~19 sn (hedef <10). Skala başlığı: Producer Pal şu an "C Major" döndürüyor; Live'da A Harmonic
-  Minor seçili mi kontrol edilecek.
+- Zug ölçümleri (29.11, Live boşta): chains 3.5–6.6 sn, ~8 bin karakter (mixer vol/send/çıkış yok); tam okuma
+  ~106 sn; rapor key ~33.5 bin, KICK GRP ~10 bin, full ~88 bin. Live meşgulken aynı okumalar 2–3 kat yavaşlıyor.
+- Açık: skala başlığı. Producer Pal (read-live-set ve connect) Zug için "C Major" döndürüyor; Live'da A Harmonic Minor
+  seçiliyse fark Producer Pal'da, kontrol edilecek.
 - Track Tool: ayrı bir tarayıcı aracı (.als okuma, WAV analizi, nota bulma), hub'a bağlı değil. Uzun vadede işlevleri hub'a taşınabilir; köprü aşamasında karar verilecek.
 
 ## Sıradaki adımlar

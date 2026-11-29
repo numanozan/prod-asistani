@@ -79,13 +79,14 @@ class ProducerPal:
         return body.get("result")
 
     def _read_many(self, tool: str, paths: list[str], args: dict[str, Any],
-                   progress: Progress | None = None, label: str = "") -> dict[str, dict]:
-        """Path'leri BATCH'ler halinde oku, path -> sonuç döndür."""
+                   progress: Progress | None = None, label: str = "",
+                   batch: int = BATCH) -> dict[str, dict]:
+        """Path'leri batch'ler halinde oku, path -> sonuç döndür."""
         out: dict[str, dict] = {}
-        for i in range(0, len(paths), BATCH):
+        for i in range(0, len(paths), batch):
             if progress:
                 progress(i, len(paths), label)
-            chunk = paths[i:i + BATCH]
+            chunk = paths[i:i + batch]
             res = self._call(tool, {**args, "path": ",".join(chunk)})
             items = res if isinstance(res, list) else [res]
             for item in items:
@@ -174,8 +175,8 @@ class ProducerPal:
         all_tracks = (live_set.get("tracks", []) + live_set.get("returnTracks", [])
                       + ([live_set["mainTrack"]] if live_set.get("mainTrack") else []))
         top = [f"{t['path']}/d{j}" for t in all_tracks for j in range(t.get("deviceCount") or 0)]
-        trees = self._read_many("ppal-read-device", top, {
-            "include": ["chains", "drum-pads", "return-chains", "sample"], "maxDepth": 9})
+        trees = self._read_many("ppal-read-device", top, {  # 60'lık batch ~2 kat hızlı (ölçüldü)
+            "include": ["chains", "drum-pads", "return-chains", "sample"], "maxDepth": 9}, batch=60)
         tracks = {t["path"]: {**t, "devices": [trees.get(p, {"path": p}) for p in top
                                                if p.split("/", 1)[0] == t["path"]]}
                   for t in all_tracks}
@@ -221,7 +222,7 @@ class ProducerPal:
         for t in live_set.get("tracks", []):
             if t.get("type") != "audio" or t.get("isGroup"):
                 continue
-            hit = old.clips(t["name"]) if old else None
+            hit = old.clips(live_set, t["path"]) if old else None
             if hit is None:
                 new_audio.append(t["path"])
             else:
@@ -254,17 +255,20 @@ class _CacheIndex:
     """Son tam snapshot'ın raw'ında track ADI ile arama (track path'leri değişebilir)."""
 
     def __init__(self, raw: dict[str, Any]) -> None:
-        ls = raw.get("live_set") or {}
-        self.path_by_name: dict[str, str] = {}
-        for t in (ls.get("tracks", []) + ls.get("returnTracks", [])
-                  + ([ls["mainTrack"]] if ls.get("mainTrack") else [])):
-            self.path_by_name.setdefault(t.get("name"), t["path"])
+        # aynı adlı track'ler olabilir (Zug: iki "bosaltım pp"): (ad, sıra no) ile anahtarla
+        self.path_by_key = {k: path for path, k in _track_keys(raw.get("live_set") or {}).items()}
         self.params = raw.get("device_params") or {}
         self.raw_clips = raw.get("clips") or {}
+        self._new_keys: dict[int, dict[str, tuple]] = {}
+
+    def _old_path(self, live_set: dict, track_path: str) -> str | None:
+        keys = self._new_keys.setdefault(id(live_set), _track_keys(live_set))
+        key = keys.get(track_path)
+        return self.path_by_key.get(key) if key else None
 
     def device(self, live_set: dict, path: str, typ: str) -> dict | None:
         track_path, rest = path.split("/", 1)
-        old_track = self.path_by_name.get(_track_name(live_set, track_path))
+        old_track = self._old_path(live_set, track_path)
         if old_track is None:
             return None
         hit = self.params.get(f"{old_track}/{rest}")
@@ -272,18 +276,21 @@ class _CacheIndex:
             return None
         return hit
 
-    def clips(self, track_name: str) -> dict | None:
-        old_track = self.path_by_name.get(track_name)
+    def clips(self, live_set: dict, track_path: str) -> dict | None:
+        old_track = self._old_path(live_set, track_path)
         return self.raw_clips.get(old_track) if old_track else None
 
 
-def _track_name(live_set: dict, track_path: str) -> str | None:
-    if track_path == "mt":
-        return (live_set.get("mainTrack") or {}).get("name")
-    for t in live_set.get("tracks", []) + live_set.get("returnTracks", []):
-        if t["path"] == track_path:
-            return t.get("name")
-    return None
+def _track_keys(live_set: dict) -> dict[str, tuple]:
+    """track path -> (ad, aynı adlılar arasındaki sıra no)."""
+    out: dict[str, tuple] = {}
+    seen: dict[str, int] = {}
+    for t in (live_set.get("tracks", []) + live_set.get("returnTracks", [])
+              + ([live_set["mainTrack"]] if live_set.get("mainTrack") else [])):
+        name = t.get("name")
+        seen[name] = seen.get(name, 0) + 1
+        out[t["path"]] = (name, seen[name])
+    return out
 
 
 # --- normalize ---------------------------------------------------------------------------------
