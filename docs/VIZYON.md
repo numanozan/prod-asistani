@@ -55,7 +55,7 @@ PC:      Claude Desktop (sohbet + MCP)                 |
 ## Hub ne yapıyor
 
 Tool'lar: `ping`, `generate_sound`, `search_library`, `list_tag_rules`, `rate_sound`, `analyze_sound`,
-`project_snapshot`, `project_diff`.
+`project_snapshot`, `project_snapshot_status`, `project_report`, `project_diff`.
 
 - Üretim: ElevenLabs Sound Effects (model `eleven_text_to_sound_v3`). Süre 0.5–30 sn, `prompt_influence` 0–1.
 - Kayıt: sondaki sessizlik 30 ms fade ile kırpılır, dosya `<kategori>_<ad>_<NNNN>.wav` olarak `library/<kategori>/` altına gider.
@@ -66,6 +66,9 @@ Tool'lar: `ping`, `generate_sound`, `search_library`, `list_tag_rules`, `rate_so
 - Snapshot: açık Live set'i Producer Pal REST'ten okur (sadece okuma), tam JSON'u `snapshots/<set>/` altına yazar,
   sohbete kompakt rapor verir: grup ağacı, cihaz zincirleri (rack içleri dahil), önemli parametreler, otomasyon
   işaretleri, sidechain (kick ducking / özel), muted track sınıfları. `project_diff` son iki snapshot'ı karşılaştırır.
+- Snapshot akışı (sohbetten): `project_snapshot()` tam okumayı arka planda başlatır ve hemen döner →
+  `project_snapshot_status()` ile yüzde → bitince `project_report(detail="key", track=None)` raporu diskten anında
+  verir. `project_snapshot(detail="chains")` parametresiz hızlı okumadır, raporu doğrudan döner.
 
 ## Kararlar (tarihli)
 
@@ -79,6 +82,19 @@ Tool'lar: `ping`, `generate_sound`, `search_library`, `list_tag_rules`, `rate_so
 - 2026-11-29: `project_snapshot` + `project_diff` eklendi. Tam veri diske, kompakt rapor sohbete.
 - 2026-11-29: **Ghost Kick kuralı:** `GHOST KICK` muted bir kontrol kanalıdır. Kick'e bağlanacak her sidechain buradan
   Post FX ile gelir. Rapor bunları "kick ducking" başlığında tek satırda toplar; diğer kaynaklar "özel sidechain".
+- 2026-11-29: **Tam okuma arka planda.** Claude.ai köprüsü tool çağrısını 140 sn'de kestiği için ~2 dk'lık okuma
+  sohbetten hiç bitmiyordu. Artık `project_snapshot` başlatıp döner, rapor `project_report` ile diskten gelir.
+  Aynı anda tek okuma; yarım okuma asla "son snapshot" olmaz (önce .tmp, sonra taşıma).
+- 2026-11-29: `detail="chains"` parametre okumaz. Device On otomasyonu, sidechain ve audio dosyaları son tam
+  snapshot'tan alınır (canlı okumak cihaz başına ~0.3 sn). Rapor kaynağı ve bilinmeyen cihaz sayısını yazar.
+- 2026-11-29: **Diff otomasyon kuralı:** iki snapshot'ta da otomasyonlu olan parametrenin (Device On dahil) değer
+  farkı playhead'e bağlıdır, değişiklik sayılmaz, sonda tek satırda sayılır. Otomasyon ekleme/kaldırma değişikliktir.
+- 2026-11-29: **Nötr değer kuralı** (`rules/snapshot.json` → `neutral_values`): key raporunda Output/Out/Gain 0 dB,
+  Pan/Balance merkez ve zaman tabanlı olmayan cihazda Dry/Wet 100% yazılmaz. Reverb, Delay, Echo vb. zaman tabanlı
+  cihazlarda Dry/Wet hep yazılır (insert'te %100 wet önemli). Ad tam eşleşir, otomasyonlu parametre hep yazılır,
+  cihaz hiç atılmaz, `full` ve JSON filtresizdir.
+- 2026-11-29: Muted audio track aktif bir track'le aynı dosyayı kullanıyorsa "aynı kaynak dosyayı kullanıyor"
+  (orijinal kaynak olabilir); "muhtemelen Ctrl+D yedeği" sadece MIDI/Simpler için.
 
 ## Dersler
 
@@ -92,7 +108,11 @@ Tool'lar: `ping`, `generate_sound`, `search_library`, `list_tag_rules`, `rate_so
   kompakt rapor ~35 bin (key), ~8 bin (sadece zincirler). Hub REST'ten okuyunca bu maliyet sohbete girmiyor.
 - Producer Pal parametre için default değer vermiyor (Live API'deki `default_value`'yu açmıyor). Sadece
   `state: inactive` filtrelenebiliyor; default tablosu kurmak cihaz eklemeyi gerektirir, yapılmadı.
-- Parametre okuma yavaş: cihaz başına ~0.35 sn (Zug 283 cihaz, ~2 dk). Paralel istek hızlandırmıyor.
+- Parametre okuma yavaş: cihaz başına ~0.35 sn (Zug 283 cihaz, ~2 dk). Paralel istek hızlandırmıyor;
+  `paramSearch` (isimle filtre) de hızlandırmıyor. Live'ın yanıt süresi de oynuyor: aynı track listesi
+  okuması 3–7 sn arası sürdü.
+- **Claude.ai'den gelen tool çağrıları ~140 sn'de kesiliyor** (sohbet → PC köprüsü). Uzun işler arka planda
+  çalışmalı, sohbet sadece başlatıp sonucu sonra okumalı.
 - Device On otomasyonlu cihazların açık/kapalı hali playhead'e göre değişir: "kaç cihaz kapalı" sayısı okuma
   anına bağlı (Zug: elle 21 kapalı/14 otomasyonlu, snapshot'ta 20/13; otomasyonsuz kapalı 7 her ikisinde aynı).
 - Elle okumada rack içleri gözden kaçıyor: KICK ROLL'un Instrument Rack'inde biri GHOST KICK'e, biri VOKAL'e
@@ -103,7 +123,11 @@ Tool'lar: `ping`, `generate_sound`, `search_library`, `list_tag_rules`, `rate_so
 
 - Çalışıyor: hub, ElevenLabs adaptörü (free plan), kütüphane (20 ses, puanlı), Ableton Places.
 - Çalışıyor: Producer Pal köprüsü (sadece okuma), `project_snapshot`, `project_diff` (Zug üzerinde doğrulandı,
-  `scripts/test_snapshot.py` ile; Claude Desktop'ta henüz denenmedi).
+  `scripts/test_snapshot.py` ile).
+- Claude.ai'den ilk denemede tam okuma 140 sn sınırına takıldı; arka plan akışı, `project_report`, diff otomasyon
+  kuralı, nötr filtre ve audio muted sınıfı eklendi (diskteki snapshot'la test edildi).
+- Açık: chains Zug'da ~19 sn (hedef <10). Skala başlığı: Producer Pal şu an "C Major" döndürüyor; Live'da A Harmonic
+  Minor seçili mi kontrol edilecek.
 - Track Tool: ayrı bir tarayıcı aracı (.als okuma, WAV analizi, nota bulma), hub'a bağlı değil. Uzun vadede işlevleri hub'a taşınabilir; köprü aşamasında karar verilecek.
 
 ## Sıradaki adımlar

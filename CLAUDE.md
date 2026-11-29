@@ -27,6 +27,7 @@ Türkçe konuş, kısa ve net ol.
 | `hub/library.py`     | Kütüphane, SQLite şeması ve migration'lar, arama         | evet   |
 | `hub/analysis.py`    | librosa ile ses analizi                                  | evet   |
 | `hub/snapshot.py`    | Live set snapshot: kompakt rapor, diff, kaydetme          | evet   |
+| `hub/snapshot_job.py`| Tam okumanın arka plan işi: kilit, durum dosyası          | evet   |
 | `adapters/`          | Üretici adaptörleri (`base.py` ortak arayüz), `producer_pal.py` köprü (sadece okuma) | evet   |
 | `rules/tags.json`    | Kategori, tip, vibe ve bpm kuralları                     | evet   |
 | `rules/snapshot.json`| Snapshot kuralları: Ghost Kick, ölçüm cihazları, native cihaz listesi, kısaltmalar, key_params | evet |
@@ -34,7 +35,7 @@ Türkçe konuş, kısa ve net ol.
 | `docs/`              | `VIZYON.md` (vizyon, kararlar, durum), `ARASTIRMA.md` (araç taraması) | evet   |
 | `library/`           | Üretilen WAV'lar (Ableton Places)                        | hayır  |
 | `db/library.sqlite`  | Veritabanı                                               | hayır  |
-| `snapshots/<set>/`   | Live set snapshot'ları, tam JSON (`<YYYYMMDD-HHMMSS>.json`) | hayır  |
+| `snapshots/<set>/`   | Live set snapshot'ları, tam JSON (`<YYYYMMDD-HHMMSS>.json`); `snapshots/_status.json` arka plan durumu | hayır  |
 
 ## MCP tool'ları
 
@@ -46,8 +47,10 @@ Türkçe konuş, kısa ve net ol.
 | `analyze_sound`  | Analizi hesaplar; boş çağrı = puanı olmayanlar, `only_missing=False` = hepsi       |
 | `search_library` | Metin / tag / kategori / tip / min puan ile arama; `sort_by` = created, rating, duration ya da analiz puanı |
 | `list_tag_rules` | `rules/tags.json` içeriği                                                        |
-| `project_snapshot` | Açık Live set'i Producer Pal REST'ten okur (sadece okuma), tam JSON'u `snapshots/`'a yazar, kompakt rapor döner. `detail` = key / full / chains. ~2 dk |
-| `project_diff`   | Bir set'in son iki snapshot'ını karşılaştırır, sadece değişenleri yazar             |
+| `project_snapshot` | Live set'i Producer Pal REST'ten okur (sadece okuma). `detail="chains"`: hızlı, parametresiz, rapor hemen döner (diske yazılmaz). `key`/`full`: tam okumayı (~2 dk) ARKA PLANDA başlatır, hemen döner |
+| `project_snapshot_status` | Arka plan okuması çalışıyor mu, yüzde kaç; son tamamlanan snapshot ve son hata |
+| `project_report` | Son TAMAMLANMIŞ snapshot'ın raporu, diskten, anında. `detail` = key / full / chains, `track` = tek track (grupsa alt track'leriyle) |
+| `project_diff`   | Bir set'in son iki snapshot'ını karşılaştırır, sadece gerçek değişiklikleri yazar; otomasyonlu değer farkları sonda tek satırda sayılır |
 
 Tanınmayan parametre sessizce yok sayılmaz, hata döner (`server._forbid_unknown_args`).
 
@@ -101,13 +104,27 @@ Free planda üretilenlerin ticari kullanımı kısıtlı olabilir; yayınlanacak
   `ppal-read-device` çağırabilir (`READ_TOOLS`); `ppal-select` de yasak (görünümü değiştirir).
   Live'da cihaz/track/clip ekleme-silme, parametre yazma, set kaydetme yok.
 - REST: `POST http://localhost:3350/api/tools/<tool>`, gövde = argümanlar. Path'ler virgülle
-  birleştirilip toplu okunur. Parametre okuma cihaz başına ~0.35 sn, paralel istek hızlandırmaz.
+  birleştirilip toplu okunur. Parametre okuma cihaz başına ~0.35 sn, paralel istek hızlandırmaz,
+  `paramSearch` filtresi de hızlandırmaz (Live yine tüm parametreleri dolaşıyor).
+- **Claude.ai köprüsü tool çağrısını ~140 sn'de keser.** Bu yüzden: tam okuma arka planda
+  (`hub/snapshot_job.py`), rapor diskten (`project_report`). Tek okuma: `snapshots/_snapshot.lock`;
+  heartbeat 180 sn gelmezse kilit bayat sayılır. Snapshot önce `.tmp`'ye yazılır, sonra taşınır;
+  sadece `<YYYYMMDD-HHMMSS>.json` adlı dosyalar tamamlanmış sayılır.
+- `detail="chains"` parametre okumaz. Device On otomasyonu, sidechain ve audio clip dosyaları o
+  set'in son tam snapshot'ından gelir (track adı + track içi cihaz path'i + tip eşleşmeli); yeni
+  cihazlar süre kaldıkça canlı okunur. Rapor bunu ve kaç cihazın bilinmediğini yazar.
 - Producer Pal default değer vermiyor: sadece `state: inactive` parametreler atılır.
   `detail="key"` cihaz başına `key_params` listesini yazar (default tablosu değil); tam liste JSON'da.
+- Nötr değerler (`neutral_values`): `key` raporunda Output/Out/Gain 0 dB, Pan/Balance merkez ve
+  zaman tabanlı OLMAYAN cihazda Dry/Wet 100% satırı yazılmaz. Ad tam eşleşir ("S/C Gain" etkilenmez),
+  otomasyonlu parametre hep yazılır, cihazın kendisi hiç atılmaz, `full` filtresizdir, JSON'a dokunulmaz.
 - Ghost Kick kuralı: `GHOST KICK` muted kontrol kanalıdır; kick'e bağlanan her sidechain buradan
   Post FX ile gelir. Rapor bunları "kick ducking" satırında toplar, diğerleri "özel sidechain".
-- Muted track sınıfları: kontrol kanalı / muhtemelen Ctrl+D yedeği / kontrol et. Silme önerilmez.
-- Device On otomasyonlu cihazın açık/kapalı hali playhead'e bağlı; sayılar oynayabilir.
+- Muted track sınıfları: kontrol kanalı / aynı kaynak dosyayı kullanıyor (audio track, orijinal
+  kaynak olabilir) / muhtemelen Ctrl+D yedeği (MIDI/Simpler) / kontrol et. Silme önerilmez.
+- Otomasyonlu parametrelerin (Device On, mixer vol/pan, tempo dahil) değeri playhead'e bağlı.
+  Diff, iki snapshot'ta da otomasyonlu olanların değer farkını listelemez, sonda sayar;
+  otomasyonun eklenmesi/kaldırılması gerçek değişikliktir.
 - Diff track'leri ada göre eşler (Live ID'leri set yeniden açılınca değişir).
 
 **Veritabanı şeması:** `PRAGMA user_version` ile sürümlenir. Değişiklik = `library.MIGRATIONS`'a

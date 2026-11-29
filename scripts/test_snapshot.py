@@ -133,7 +133,7 @@ def diff_tests() -> None:
                     and q["name"] == "Threshold")
     c = _find_param(new, lambda d, q: not q.get("automation") and d["class"] == "Saturator"
                     and q["name"] == "Drive")
-    a[1]["value"] = a[1]["value"] + 1
+    a[1]["value"] = a[1]["value"] * 0.5 + 1  # büyük fark (tolerans %0.1)
     b[1]["value"] = b[1]["value"] - 3
     c[1]["automation"] = "active"
     # Device On: otomasyonlu bir cihazın açık/kapalı farkı da sayılmalı, listelenmemeli
