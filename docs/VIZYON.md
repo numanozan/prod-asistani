@@ -66,8 +66,10 @@ PC:      Claude Desktop (sohbet + MCP)                 |
 - Okuyabildikleri: set (tempo, ölçü, skala, locator, scene sayısı), track'ler (tip, grup, mute, mixer, routing),
   cihaz ağaçları (rack chain'leri, drum pad'ler, Simpler sample'ı, açık/kapalı), native ve M4L cihaz parametreleri
   (değer, birim, inactive durumu, otomasyon var/yok), clip listeleri ve dosyaları.
-- Okuyamadıkları: VST/AU iç parametreleri, arrangement otomasyon noktaları (sadece "otomasyon var" bilgisi),
-  parametre default değerleri.
+- Okuyamadıkları: VST/AU iç parametreleri (Live'ın dışarı açtıkları hariç, ör. Free Clip 2), arrangement
+  otomasyon noktaları (sadece "otomasyon var" bilgisi), parametre default değerleri, cihazın plug-in olup
+  olmadığı / formatı / vendor'ı (`format`, `vendor` sadece `ppal-create-device` yanıtında var; okumada tip =
+  Live'ın sınıf adı, ör. "audio-effect: Free Clip 2").
 - Skala: Live'ın set seviyesindeki skalası (`scale_mode`, `root_note`, `scale_name`); `connect` ve `read-live-set`
   aynı alanları okur. Scale modu kapalıysa skala hiç dönmez.
 - `ppal-connect` her çağrıda uzun bir kılavuz döküyor (~67 bin karakter): sohbette chat başına bir kere çağrılmalı.
@@ -96,7 +98,8 @@ Tool'lar: `ping`, `generate_sound`, `search_library`, `list_tag_rules`, `rate_so
 | `project_report(detail, track)` | Son tamamlanmış snapshot'ın raporu, diskten. `detail` = chains / key / full; `track` = tek track, grupsa alt track'leriyle | anında |
 | `project_diff()` | Son iki tam snapshot'ın farkı | anında |
 
-- Rapor boyutları (Zug): chains ~8 bin, key ~33 bin, full ~88 bin, KICK GRP (key) ~10 bin karakter.
+- Rapor boyutları (Zug): chains ~8 bin, key ~31 bin, full ~88 bin, KICK GRP (key) ~9.2 bin karakter
+  (Simpler kuralından önce key ~33 bin, KICK GRP ~10 bin).
   Ham veri ~1.4 milyon karakter.
 - Tam JSON `snapshots/<set>/<YYYYMMDD-HHMMSS>.json`. Önce `.tmp`'ye yazılır, bitince taşınır: yarım okuma asla
   "son snapshot" olmaz. Aynı anda tek okuma (kilit dosyası).
@@ -107,7 +110,7 @@ Tool'lar: `ping`, `generate_sound`, `search_library`, `list_tag_rules`, `rate_so
   tempo dahil) değer farkı playhead'e bağlıdır, listelenmez, sonda tek satırda sayılır. Otomasyon eklenmesi ya da
   kaldırılması gerçek değişikliktir.
 - Kurallar `rules/snapshot.json`'da: kick ducking kaynağı, ölçüm cihazları, native cihaz listesi, kısaltmalar,
-  `key_params`, `neutral_values`, `drop_params`.
+  `key_params`, `neutral_values`, `effectless`, `drop_params`.
 
 ### Rapor kuralları
 
@@ -122,7 +125,18 @@ Tool'lar: `ping`, `generate_sound`, `search_library`, `list_tag_rules`, `rate_so
   sample ya da benzer zincir) / kontrol et.
 - **Sidechain grupları:** GHOST KICK'ten gelenler "kick ducking" satırında, diğerleri kaynağa göre "özel sidechain";
   Post FX dışı kick ducking ayrıca uyarılır.
-- **VST tespiti:** `native_devices` listesinde olmayan cihaz VST/AU sayılır, sadece adı yazılır.
+- **Simpler etkisiz değerleri** (sadece key raporu, `rules/snapshot.json` → `effectless`): kural "default'a eşit
+  mi" değil "sese etkisi var mı". Koşullu gruplar: S Start 0% VE S Length 100% → ikisi de yazılmaz (biri farklıysa
+  ikisi de yazılır); Transpose 0 st ve Detune 0 ct ayrı ayrı; Pe < Env 0 → Pe On, Pe < Env, Pe Decay yazılmaz;
+  Lowpass VE FFreq ≥ 20 kHz VE FRes 0 → F On, Type, FFreq, FRes yazılmaz (biri farklıysa hepsi yazılır);
+  Trigger Mode = Trigger yazılmaz (Gate yazılır). Volume hep yazılır. Gruptaki bir parametre otomasyonluysa grup
+  yazılır. Seçili modda etkisiz olanları Live zaten `inactive` işaretliyor (Zug'da doğrulandı: One-Shot'ta Ve*
+  inactive, Fade Out görünür; Classic SHAKER2'de Ve Attack/Decay/Sustain/Release görünür, Fade Out inactive).
+  Simpler modu zincirde yazılır: `Simpler[One-Shot](dosya.wav)`. `full` ve JSON aynı kalır.
+- **VST tespiti:** Producer Pal okumada format/vendor vermediği için `native_devices` listesine dayanır: listede
+  olmayan cihaz VST/AU. Zincirde `(VST)` işareti alır. Live parametre açıyorsa (Free Clip 2, T-De-Esser 2)
+  değerleri normal yazılır; açmıyorsa `(VST, parametreler görünmüyor)` (TDR Nova, Youlean). Zug'da: TDR Nova,
+  Vital, Youlean Loudness Meter 2, Free Clip 2, T-De-Esser 2.
 
 ## Numan'ın proje düzeni (zug'dan; şablon için ham malzeme)
 
@@ -132,7 +146,7 @@ Tool'lar: `ping`, `generate_sound`, `search_library`, `list_tag_rules`, `rate_so
 - **Diğer sidechain'ler amaca özel:** VOKAL → 7 compressor. SHAKEr ve BELLS Post Mixer, diğerleri Post FX (bilerek mi,
   henüz sorulmadı).
 - **KICK GRP** (Glue → Saturator → Free Clip 2 → Spectrum → Auto Filter) ve **KICK DEGIL** (TDR Nova → Compressor,
-  kick dışındaki her şey). Numan KICK DEGIL'i parça neredeyse bitince kurdu; baştan kurmak mantıklı olabilir, karar yok.
+  kick dışındaki her şey). Numan KICK DEGIL'i parça neredeyse bitince kurdu; karar: şablonda baştan var, adı MUSIC BUS.
 - **Katman zinciri kalıbı:** Simpler → (Drum Buss/EQ) → Clipper rack → Spectrum. Kademeli clipping: katmanda Clipper
   rack, grupta Free Clip 2, master'da Free Clip 2 → Limiter. Master: Utility → EQ Eight → Free Clip 2 → Limiter → Youlean.
 - **Alt gruplar:** HH GROUP (her hi-hat grubu zug'daki gibi olmayabilir), BELLS GRP, PAD GRP, CALLRESP, VOKAL GRP.
@@ -140,6 +154,49 @@ Tool'lar: `ping`, `generate_sound`, `search_library`, `list_tag_rules`, `rate_so
 - **Çalışma alışkanlıkları:** beğendiği fikri Ctrl+D ile kopyalayıp yenisinde devam ediyor, eskisini muted bırakıyor.
   Kapalı cihazların çoğu otomasyonla açılıyor. Unutulmuş track/cihazlar da olabilir. Zug en düzenli proje ama bu
   düzen kalıcı olmak zorunda değil.
+
+### Şablon (template1)
+
+- **Dosya:** Live User Library → Templates → `template1.als` (29.11.2026). Producer Pal ile kuruldu, gruplar
+  elle yapıldı (Live API grup oluşturamıyor).
+- **Yapı:**
+  ```
+  KICK GRP: Glue → Saturator → Auto Filter (20 kHz) → Free Clip 2
+    KICK:   Simpler → EQ Eight → Free Clip 2
+    PUNCH:  Simpler → EQ Eight → Free Clip 2
+    RUMBLE: Simpler → Compressor (GHOST KICK SC, Post FX, açık) → EQ Eight → Free Clip 2
+  VOKAL GRP: Utility → Free Clip 2
+    VOKAL: T-De-Esser 2 → EQ Eight → Compressor
+  MUSIC BUS: Compressor (GHOST KICK SC, Post FX, açık; ana ducking)
+    HATS/PERC: Compressor (GHOST KICK SC, kapalı) → Auto Filter (20 kHz) → Free Clip 2
+      HAT 1: Simpler → EQ Eight
+    SYNTH: Compressor (kapalı) → Auto Filter → Free Clip 2 ; SYNTH 1 boş
+    FX:    Compressor (kapalı) → Auto Filter → Free Clip 2 ; FX 1 boş (audio)
+  GHOST KICK: grup dışında, muted, Simpler (boş; sample parçaya göre konur, genelde parçanın kick'i),
+              1 bar 4/4 clip (C3)
+  Producer Pal: MIDI track, No Output
+  A-Reverb, B-Delay
+  Main: Utility (Bass Mono 120 Hz) → EQ Eight → Free Clip 2 → Limiter (True Peak, Ceiling -1)
+        → Youlean Loudness Meter 2
+  Tempo 150 (parçaya göre değişir)
+  ```
+- **Kararlar:**
+  - "KICK DEGIL" grubunun yeni adı **MUSIC BUS** ve baştan şablonda.
+  - Şablona sadece her seferinde takılan cihazlar girer. Sese göre değişenler (dist, reverb, delay, saturation,
+    amp...) her parçada elle eklenir.
+  - Ducking compressor başlangıç değerleri: Ratio 4, Attack 1 ms, Release sabit 80 ms (AutoRel değil),
+    Threshold -20. BPM'e göre başlangıç kuralı: release ≈ 12000 / BPM ms. Kulakla ayarlanır.
+  - Ana ducking MUSIC BUS'ta. Alt grup compressor'ları kapalı gelir (Device Off), sadece ekstra ducking gereken
+    grupta açılır. Böylece varsayılan durumda çift ducking olmaz.
+  - Vokal ducking compressor'larında release ~100–300 ms olsun, 1 ms değil (Zug'da 1 ms'lik VOKAL sidechain'li
+    compressor'lar bulundu; sonraki parçalar için not).
+  - Kick ducking release'leri tutarlı ya da bilinçli farklı olsun (Zug'da 30–92 ms + AutoRel karışıktı).
+  - "ÖNDE" fikri (grup filtresinden bir elemanı kaçırmak için Ctrl+D kopyasını ayrı alt gruba almak) şimdilik
+    şablonda yok, ihtiyaç olunca bakılacak.
+- **Zug denetiminden dersler** (şablon dışı notlar):
+  - Threshold 0 dB'deki Glue, grup içi sinyal 0 dBFS'i geçtiği için yine de çalışabiliyor (KICK GRP'de GR iğnesi
+    oynuyor). Rapor sinyal seviyesini göremez; "cihaz çalışıyor mu" sorusunu kulak/metre cevaplar.
+  - Master'daki geniş 5 kHz boost bilinçliydi.
 
 ## Kararlar (tarihli)
 
@@ -169,13 +226,18 @@ Tool'lar: `ping`, `generate_sound`, `search_library`, `list_tag_rules`, `rate_so
 - 2026-11-29: **Main chat modeli:** her parça için bir main chat. Başta `chains`, gerektiğinde
   `project_report(track=...)` ile track detayı, değişiklikten sonra `project_diff`.
 - 2026-11-29: Snapshot araçları yazıldı ve sohbetten test edildi.
+- 2026-11-29: **Şablon template1** kuruldu (ayrıntısı "Şablon (template1)"da). KICK DEGIL → MUSIC BUS, ana ducking
+  MUSIC BUS'ta, alt grup compressor'ları kapalı gelir; ducking başlangıcı Ratio 4 / Atk 1 ms / Rel 80 ms sabit /
+  Thr -20, release ≈ 12000 / BPM ms.
+- 2026-11-29: **VST tespiti native listeye dayanır** (Producer Pal okumada format/vendor yok). Free Clip 2 ve
+  T-De-Esser 2 listeden çıkarıldı (yanlışlıkla native sayılıyordu). Live'ın açtığı VST parametreleri yazılır.
+- 2026-11-29: **Simpler etkisiz değer kuralı** (key raporu): "default'a eşit mi" değil "etkisi var mı";
+  koşullu gruplar `rules/snapshot.json` → `effectless`. Simpler modu zincirde yazılır.
 
 ## Açık sorular
 
-- **Key raporunda Simpler gürültüsü (UYGULANMADI, sadece kayıt):** her Simpler'da S Start 0%, S Length 100%, Detune 0ct,
-  Pe < Env 0st, Pe Decay 600ms, Trigger Mode Trigger, Lowpass 22kHz + FRes 0% tekrar ediyor. Ayrıca Free Clip
-  In/Out Gain 0 ve Obliterate Input/Output Level 0dB var. Nötr listeye alınıp alınmayacağına Numan karar verecek.
-  Koşullu kural fikri: Pe < Env 0 ise Pe Decay de yazılmasın.
+- Key raporunda Free Clip 2 In/Out Gain 0 ve Obliterate Input/Output Level 0dB hâlâ yazılıyor (birimsiz ya da
+  adı nötr listede değil). Kısaltılsın mı, karar yok.
 - Skala: 29.11 14:04'te `ppal-connect` Zug için "A Harmonic Minor" döndürdü; aynı gün 15:00'ten sonra hem `connect`
   hem `read-live-set` "C Major" döndürüyor. İkisi de aynı Live alanını okuyor, hub doğru kaynakta. Fark Live'daki
   set skalasının değişmiş olmasından olabilir; Live'da kontrol edilecek.
@@ -196,6 +258,10 @@ Tool'lar: `ping`, `generate_sound`, `search_library`, `list_tag_rules`, `rate_so
 - **Claude.ai'den gelen tool çağrıları ~140 sn'de kesiliyor** (sohbet → PC köprüsü). Uzun işler arka planda
   çalışmalı, sohbet sadece başlatıp sonucu sonra okumalı.
 - Zug'da aynı adlı iki track var ("bosaltım pp"): track'leri adla eşlerken sıra numarası da gerekiyor.
+- Producer Pal okumada cihazın plug-in olduğunu, formatını ya da vendor'ını söylemiyor; tip Live'ın sınıf adı.
+  VST tespiti için native cihaz listesi tek yol. Simpler modu (`playbackMode`) id'siz özel bir alan olarak geliyor.
+- Drum Rack pad'lerindeki Simpler'larda bazı parametreler `state: disabled` geliyor (Zug'da 16 Simpler);
+  key raporu pad içi parametreleri zaten yazmıyor.
 - Device On otomasyonlu cihazların açık/kapalı hali playhead'e göre değişir: "kaç cihaz kapalı" sayısı okuma
   anına bağlı (Zug: elle 21 kapalı/14 otomasyonlu, snapshot'ta 20/13; otomasyonsuz kapalı 7 her ikisinde aynı).
 - Elle okumada rack içleri gözden kaçıyor: KICK ROLL'un Instrument Rack'inde biri GHOST KICK'e, biri VOKAL'e
@@ -208,12 +274,13 @@ Tool'lar: `ping`, `generate_sound`, `search_library`, `list_tag_rules`, `rate_so
 - Çalışıyor: Producer Pal köprüsü (sadece okuma), arka plan snapshot, chains, status, report, diff (Zug'da
   `scripts/test_snapshot.py` ile doğrulandı, sohbetten de denendi).
 - Zug ölçümleri: chains ~4–5 sn, cache 283/283 cihaz, 8 scene; tam okuma ~106 sn.
+- Şablon template1 hazır (Templates klasöründe); tam okuması ~10 sn, key raporu ~5.7 bin karakter.
 - Track Tool: ayrı bir tarayıcı aracı (.als okuma, WAV analizi, nota bulma), hub'a bağlı değil. .als okuyucusu
   snapshot sayesinde büyük ihtimalle gereksiz; WAV analizi ve nota bulma için karar sonra.
 
 ## Sıradaki adımlar
 
-1. **Şablon konuşması:** zug + yakamoz'dan ortak düzeni çıkar, sonra default template (Producer Pal cihazı dahil).
+1. **Şablonu ilk parçada dene:** template1 ile yeni parçaya başla, eksik/fazla cihazları not et.
 2. **Drum üreticisi denemeleri:** DD-Shooter / Sonura Flow elle; olmazsa Stable Audio 3.0 Small SFX.
 3. **ElevenLabs Audio Isolation adaptörü:** film/YouTube'dan alınan vokal sample'ları arka plandan temizlemek
    (imzayla doğrudan ilgili).

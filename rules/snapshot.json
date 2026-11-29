@@ -12,17 +12,17 @@
     "Auto Shift", "Beat Repeat", "Bass", "CC Control", "Channel EQ", "Chord", "Chorus-Ensemble",
     "Collision", "Compressor", "Corpus", "Delay", "Drift", "Drum Buss", "Drum Rack", "Drum Sampler",
     "Dynamic Tube", "Echo", "Electric", "EQ Eight", "EQ Three", "Erosion", "External Audio Effect",
-    "External Instrument", "Filter Delay", "Free Clip", "Free Clip 2", "Gate", "Glue Compressor",
+    "External Instrument", "Filter Delay", "Gate", "Glue Compressor",
     "Grain Delay", "Hybrid Reverb", "Impulse", "Instrument Rack", "Limiter", "Looper",
     "MIDI Effect Rack", "Meld", "Multiband Dynamics", "Note Echo", "Note Length", "Obliterate",
     "Operator", "Overdrive", "Pedal", "Phaser-Flanger", "Pitch", "Random", "Redux", "Resonators",
     "Reverb", "Roar", "Sampler", "Saturator", "Scale", "Shifter", "Simpler", "Spectral Blur",
     "Spectral Resonator", "Spectral Time", "Spectrum", "Splice Bridge", "Tension", "Tuner",
     "Utility", "Velocity", "Vinyl Distortion", "Vocoder", "Wavetable", "Align Delay",
-    "Max Audio Effect", "Max Instrument", "Max MIDI Effect", "T-De-Esser 2", "Expression Control",
+    "Max Audio Effect", "Max Instrument", "Max MIDI Effect", "Expression Control",
     "Envelope Follower", "LFO", "Shaper", "Granulator III", "Bouncy Notes", "Stages"
   ],
-  "_native_not": "Bu listede olmayan cihaz VST/AU sayılır: iç parametreleri okunamıyor, sadece adı yazılır. 'Max ...' sınıfları Max for Live cihazlarıdır, parametreleri okunur. Yeni bir Ableton cihazı VST diye görünürse buraya ekle.",
+  "_native_not": "Bu listede olmayan cihaz VST/AU sayılır: iç parametreleri okunamıyor, sadece adı yazılır. 'Max ...' sınıfları Max for Live cihazlarıdır, parametreleri okunur. Yeni bir Ableton cihazı VST diye görünürse buraya ekle. Producer Pal okumada format/vendor vermiyor (tip = Live'ın sınıf adı), bu yüzden tespit bu listeye dayanıyor; üçüncü parti cihazları (Free Clip 2, T-De-Esser 2 gibi) buraya EKLEME. Live'ın dışarı açtığı VST parametreleri (Free Clip 2) raporda yine yazılır.",
 
   "device_short": {
     "Compressor": "Comp", "Glue Compressor": "Glue", "EQ Eight": "EQ8", "Auto Filter": "AFilt",
@@ -75,6 +75,19 @@
                          "Chorus-Ensemble", "Phaser-Flanger", "Spectral Time", "Beat Repeat"]
   },
   "_neutral_not": "Sadece detail='key' sohbet raporundan atılan parametre SATIRLARI (cihaz asla atılmaz; JSON'a dokunulmaz; detail='full' filtresiz). Ad TAM eşleşmeli: 'Gain' kuralı 'S/C Gain', '1 Gain A', 'Gain Reduction'ı yakalamaz. zero_db: değer tam 0 dB; center_pan: değer tam 0 (merkez); full_wet: değer tam 100%, ama keep_wet_devices'taki zaman tabanlı cihazlarda Dry/Wet her zaman yazılır. Otomasyonlu parametre her zaman yazılır. Makeup listede yok, yazılır.",
+
+  "effectless": {
+    "Simpler": [
+      {"params": ["S Start", "S Length"], "when": {"S Start": 0, "S Length": 100}},
+      {"params": ["Transpose"], "when": {"Transpose": 0}},
+      {"params": ["Detune"], "when": {"Detune": 0}},
+      {"params": ["Pe On", "Pe < Env", "Pe Decay"], "when": {"Pe < Env": 0}},
+      {"params": ["F On", "Filter Type", "Filter Freq", "Filter Res"],
+       "when": {"Filter Type": "Lowpass", "Filter Freq": {"min": 20000}, "Filter Res": 0}},
+      {"params": ["Trigger Mode"], "when": {"Trigger Mode": "Trigger"}}
+    ]
+  },
+  "_effectless_not": "Sadece detail='key': sese etkisi olmayan parametre GRUPLARI (default'a eşitlik değil, etki). Bir grubun 'when' koşullarının hepsi tutarsa 'params' yazılmaz; biri tutmazsa hepsi yazılır. Koşul: sabit değer = tam eşit, {\"min\": x} / {\"max\": x} = aralık. Gruptaki ya da koşuldaki bir parametre otomasyonluysa grup yazılır. Volume hiçbir grupta yok, hep yazılır. Seçili modda etkisiz olanları Live zaten 'inactive' işaretliyor (One-Shot'ta Ve*, Classic'te Fade Out), onlar ayrıca atılır. Simpler modu (Classic/One-Shot/Slicing) zincirde Simpler[One-Shot](dosya.wav) diye yazılır.",
 
   "drop_params": ["Device On", "S/C Listen"],
   "_drop_not": "Raporda hiç yazılmayan parametreler (Device On cihaz durumu olarak ayrıca gösterilir)."

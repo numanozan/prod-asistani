@@ -190,9 +190,11 @@ class ProducerPal:
             if hit is None:
                 missing.append(path)
                 continue
-            params[path] = {"type": typ, "parameters": [
-                p for p in hit.get("parameters") or []
-                if p.get("name") == "Device On" or p.get("name", "").startswith("sidechain")]}
+            plist = hit.get("parameters") or []
+            params[path] = {"type": typ, "visibleParams": _visible_params(plist), "parameters": [
+                p for p in plist
+                if p.get("name") in ("Device On", "playbackMode")
+                or p.get("name", "").startswith("sidechain")]}
         from_cache = len(params)
 
         # Cache'te olmayan cihazlar: süre kaldıkça canlı oku (önce sidechain'li sınıflar)
@@ -323,6 +325,14 @@ def _split_type(type_str: str) -> tuple[str, str]:
     return type_str, names.get(type_str, type_str)
 
 
+def _visible_params(plist: list[dict]) -> int:
+    """Live'ın dışarı açtığı parametre sayısı (Device On hariç). VST'de 0 = iç parametreler görünmüyor."""
+    return sum(1 for p in plist if "id" in p and p.get("name") != "Device On")
+
+
+PLAYBACK_MODES = {"classic": "Classic", "one-shot": "One-Shot", "slicing": "Slicing"}
+
+
 def _param(p: dict) -> dict:
     out = {"name": p.get("name"), "value": p.get("value")}
     for k in ("unit", "state", "automation", "min", "max", "enabled"):
@@ -331,7 +341,7 @@ def _param(p: dict) -> dict:
     return out
 
 
-def _device(tree: dict, params: dict[str, dict]) -> dict:
+def _device(tree: dict, params: dict[str, dict], raw_mode: str = "full") -> dict:
     kind, cls = _split_type(tree.get("type", ""))
     full = params.get(tree.get("path"), {})
     plist = full.get("parameters") or []
@@ -349,16 +359,23 @@ def _device(tree: dict, params: dict[str, dict]) -> dict:
         dev["sidechain"] = {"source_id": str(sc["sidechainSourceTrackId"]),
                             "channel": sc.get("sidechainChannel")}
     dev["params"] = [_param(p) for p in plist if "id" in p]
+    # Live'ın açtığı parametre sayısı: tam okumada sayılır, hızlı okumada cache'ten gelir
+    # (None = bilinmiyor). Raporda VST'nin parametreleri görünüyor mu, buna bakılır.
+    dev["visible_params"] = (full["visibleParams"] if "visibleParams" in full
+                             else _visible_params(plist) if raw_mode == "full" and full else None)
+    mode = next((p.get("value") for p in plist if p.get("name") == "playbackMode"), None)
+    if mode:  # Simpler modu (Classic / One-Shot / Slicing); id'siz özel alan
+        dev["playback_mode"] = PLAYBACK_MODES.get(mode, mode)
     for key, label in (("chains", "chains"), ("returnChains", "return_chains"),
                        ("drumPads", "drum_pads")):
         if tree.get(key):
-            dev[label] = [_chain(c, params) for c in tree[key]]
+            dev[label] = [_chain(c, params, raw_mode) for c in tree[key]]
     if full.get("macros"):
         dev["macros"] = full["macros"]
     return dev
 
 
-def _chain(chain: dict, params: dict[str, dict]) -> dict:
+def _chain(chain: dict, params: dict[str, dict], raw_mode: str = "full") -> dict:
     out: dict[str, Any] = {"name": chain.get("name") or "", "path": chain.get("path")}
     for k in ("state", "note", "pitch"):
         if k in chain:
@@ -366,7 +383,7 @@ def _chain(chain: dict, params: dict[str, dict]) -> dict:
     devices = list(chain.get("devices") or [])
     for sub in chain.get("chains") or []:  # drum pad katmanları
         devices += sub.get("devices") or []
-    out["devices"] = [_device(d, params) for d in devices]
+    out["devices"] = [_device(d, params, raw_mode) for d in devices]
     return out
 
 
@@ -393,7 +410,8 @@ def normalize(raw: dict[str, Any]) -> dict[str, Any]:
 
     def track_model(t: dict, kind: str) -> dict:
         full = raw["tracks"].get(t["path"], {})
-        devices = [_device(trees.get(d["path"], d), params) for d in full.get("devices", [])]
+        devices = [_device(trees.get(d["path"], d), params, raw.get("mode", "full"))
+                   for d in full.get("devices", [])]
         return {
             "id": str(t.get("id")),
             "path": t["path"],

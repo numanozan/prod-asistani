@@ -29,7 +29,8 @@ LEGEND = ("İşaretler: * = otomasyonlu (anlık değer yanıltıcı olabilir), "
           "otomasyonlu; [oto-kapanır] = şu an açık, Device On otomasyonlu. "
           "Default değer verisi yok (Producer Pal açmıyor): inactive parametreler atıldı, "
           "default'a eşit olanlar ATILAMADI. Nötr değerler (Output/Out/Gain 0dB, Pan merkez, "
-          "zaman tabanlı olmayan cihazda Dry/Wet 100%) yazılmadı. Tam liste JSON'da.")
+          "zaman tabanlı olmayan cihazda Dry/Wet 100%) ve etkisiz Simpler ayarları (S Start/Length tam "
+          "sample, Tr/Detune 0, Pe < Env 0, açık Lowpass filtre, Trigger) yazılmadı. Tam liste JSON'da.")
 LEGEND_FULL = LEGEND.split(" Nötr değerler")[0] + " Tam liste JSON'da."
 LEGEND_CHAINS = ("İşaretler: [kapalı] = cihaz kapalı, otomasyonu yok; [oto-açılır] = şu an kapalı, "
                  "Device On otomasyonlu; [oto-kapanır] = şu an açık, Device On otomasyonlu. "
@@ -141,7 +142,14 @@ def device_status(d: dict) -> str | None:
 
 
 def _is_plugin(d: dict, rules: dict) -> bool:
+    """VST/AU mu? Producer Pal okumada format/vendor vermiyor (sadece create-device veriyor),
+    tip alanı Live'ın sınıf adı: native listede olmayan = plug-in."""
     return d["class"] not in set(rules["native_devices"])
+
+
+def _plugin_params_visible(d: dict) -> bool | None:
+    """VST'nin Live'a açtığı parametre var mı (Device On hariç). None = bilinmiyor."""
+    return None if d.get("visible_params") is None else d["visible_params"] > 0
 
 
 def _fmt_num(v: float) -> str:
@@ -192,6 +200,39 @@ def fmt_param(p: dict, rules: dict) -> str | None:
     return f"{short} {val}{star}" if short else f"{val}{star}"
 
 
+def _match(p: dict | None, cond: Any) -> bool:
+    """effectless koşulu: sabit değer = tam eşit; {"min": x} / {"max": x} = aralık."""
+    if p is None:
+        return False
+    v = p.get("value")
+    if isinstance(cond, dict):
+        if not isinstance(v, (int, float)) or isinstance(v, bool):
+            return False
+        return v >= cond.get("min", -math.inf) and v <= cond.get("max", math.inf)
+    return v == cond
+
+
+def effectless_names(d: dict, rules: dict) -> set[str]:
+    """rules/snapshot.json effectless: bu cihazda sese etkisi olmayan parametre adları.
+
+    Kural "default'a eşit mi" değil "etkisi var mı": bir grubun bütün koşulları tutarsa grubun
+    parametreleri yazılmaz; biri tutmazsa hepsi yazılır. Gruptaki (ya da koşuldaki) bir parametre
+    otomasyonluysa grup atılmaz. Sadece key raporu; JSON ve full aynı kalır.
+    """
+    groups = (rules.get("effectless") or {}).get(d["class"]) or []
+    if not groups:
+        return set()
+    pv = {p["name"]: p for p in d["params"]}
+    out: set[str] = set()
+    for g in groups:
+        names = set(g["params"]) | set(g["when"])
+        if any((pv.get(n) or {}).get("automation") for n in names):
+            continue
+        if all(_match(pv.get(n), c) for n, c in g["when"].items()):
+            out |= set(g["params"])
+    return out
+
+
 def is_neutral(p: dict, device_class: str, rules: dict) -> bool:
     """rules/snapshot.json neutral_values: rapordan atılacak nötr değer mi?
 
@@ -235,10 +276,13 @@ def chain_text(devices: list[dict], rules: dict) -> str:
 
 def _device_label(d: dict, rules: dict) -> str:
     cls, name = d["class"], d["name"]
+    mode = f"[{d['playback_mode']}]" if d.get("playback_mode") else ""
     if d.get("sample"):
-        base = f"{cls}({_sample_name(d['sample'])})"
+        base = f"{cls}{mode}({_sample_name(d['sample'])})"
     elif _is_plugin(d, rules):
-        base = f"{cls} (VST, parametreler görünmüyor)"
+        # Live parametre açıyorsa (Free Clip 2 gibi) değerler raporda yazılır, sadece VST işareti
+        base = (f"{cls} (VST, parametreler görünmüyor)" if _plugin_params_visible(d) is False
+                else f"{cls} (VST)")
     elif cls.startswith("Max "):
         base = f"{name} (M4L)"
     elif "rack" in d["kind"]:
@@ -312,16 +356,20 @@ def _param_lines(track: dict, rules: dict, detail: str = "key") -> list[str]:
     lines = []
     seen: dict[str, int] = {}
     for d, parents in _walk_no_pads(track["devices"]):
-        if d["class"] in meters or _is_plugin(d, rules):
-            # VST: sadece otomasyonlu parametre adları (değerleri güvenilmez/eksik)
+        if d["class"] in meters or (_is_plugin(d, rules) and not _plugin_params_visible(d)):
+            # parametresi görünmeyen VST: sadece otomasyonlu parametre adları
             autos = [p["name"] for p in d["params"] if p.get("automation") and p["name"] != "Device On"]
             if autos and _is_plugin(d, rules):
                 lines.append(f"{d['class']}: otomasyon {', '.join(autos)}")
             continue
         key = rules["key_params"].get(d["class"]) if detail == "key" else None
         # nötr değer filtresi: sadece key; full her şeyi yazar
-        plist = ([p for p in d["params"] if not is_neutral(p, d["class"], rules)]
-                 if detail == "key" else d["params"])
+        if detail == "key":
+            gone = effectless_names(d, rules)
+            plist = [p for p in d["params"]
+                     if not is_neutral(p, d["class"], rules) and p["name"] not in gone]
+        else:
+            plist = d["params"]
         if detail == "key" and d["class"] == "EQ Eight":
             parts = _eq8_text(d)
         elif detail == "key" and "rack" in d["kind"]:
@@ -759,6 +807,8 @@ def _diff_device(a: dict, b: dict, where: str, rules: dict, out: list[str],
         else:
             out.append(f"{label}: durum {'açık' if a['on'] else 'kapalı'} → "
                        f"{'açık' if b['on'] else 'kapalı'}")
+    if a.get("playback_mode") and b.get("playback_mode") and             a["playback_mode"] != b["playback_mode"]:
+        out.append(f"{label}: mod {a['playback_mode']} → {b['playback_mode']}")
     if a.get("sample") != b.get("sample"):
         out.append(f"{label}: sample {_sample_name(a.get('sample'))} → {_sample_name(b.get('sample'))}")
     sca, scb = a.get("sidechain"), b.get("sidechain")

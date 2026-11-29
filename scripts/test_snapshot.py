@@ -5,6 +5,8 @@ yaptığı gibi MCP üzerinden çağırır. Live'da SADECE OKUMA yapılır.
 
 Çalıştır:  uv run --no-sync python scripts/test_snapshot.py [--no-full]
   --no-full: arka plan tam okumasını atla (sadece chains + diskteki snapshot'la testler)
+  --set <klasör>: diff/nötr/Simpler testleri bu set'in son snapshot'ıyla (ör. --set zug; diff testi
+                  otomasyonlu parametre ister, boş şablonda çalışmaz)
 
 Adımlar:
  1. detail="chains" süresi ve rapor boyutu (hedef <10 sn)
@@ -123,7 +125,7 @@ def _find_param(p: dict, pred) -> tuple[dict, dict] | None:
 
 
 def diff_tests() -> None:
-    path = snapshot.latest_completed()
+    path = snapshot.latest_completed(SET)
     base = snapshot.load(path)["project"]
     new = copy.deepcopy(base)
     # (a) otomasyonlu parametre, (b) otomasyonsuz parametre, (c) otomasyon durumu
@@ -179,7 +181,7 @@ def neutral_tests() -> None:
     bad = [(p, cls) for p, cls, want in cases if n(p, cls, rules) != want]
     check("nötr kural tablosu", not bad, str(bad) if bad else f"{len(cases)} durum")
 
-    path = snapshot.latest_completed()
+    path = snapshot.latest_completed(SET)
     p = snapshot.load(path)["project"]
     key = snapshot.compact_report(p, detail="key")
     full = snapshot.compact_report(p, detail="full")
@@ -205,9 +207,50 @@ def neutral_tests() -> None:
           (not p.get("scale") and head.split("BPM, ")[1].startswith("4/4 |")), head)
 
 
+def effectless_tests() -> None:
+    """Simpler etkisiz değer kuralları (rules/snapshot.json effectless), sadece key raporu."""
+    rules = snapshot.load_rules()
+
+    def sim(**vals) -> dict:
+        base = {"S Start": (0, "%"), "S Length": (100, "%"), "Transpose": (0, "semitones"),
+                "Detune": (0, "cents"), "Pe On": ("On", None), "Pe < Env": (0, "semitones"),
+                "Pe Decay": (600, "ms"), "F On": ("On", None), "Filter Type": ("Lowpass", None),
+                "Filter Freq": (22000, "Hz"), "Filter Res": (0, "%"), "Trigger Mode": ("Trigger", None),
+                "Volume": (-12, "dB")}
+        auto = vals.pop("auto", ())
+        for k, v in vals.items():
+            base[k.replace("_", " ")] = (v, base[k.replace("_", " ")][1])
+        return {"class": "Simpler", "params": [
+            {"name": n, "value": v, **({"unit": u} if u else {}),
+             **({"automation": "active"} if n in auto else {})} for n, (v, u) in base.items()]}
+
+    gone = snapshot.effectless_names
+    all_quiet = {"S Start", "S Length", "Transpose", "Detune", "Pe On", "Pe < Env", "Pe Decay",
+                 "F On", "Filter Type", "Filter Freq", "Filter Res", "Trigger Mode"}
+    cases = [
+        ("hepsi etkisiz", sim(), all_quiet),
+        ("S Start 5% -> S Start/Length yazılır", sim(**{"S_Start": 5}), all_quiet - {"S Start", "S Length"}),
+        ("Transpose -7 -> sadece Tr yazılır", sim(Transpose=-7), all_quiet - {"Transpose"}),
+        ("Pe < Env 12 -> Pe grubu yazılır", sim(**{"Pe_<_Env": 12}),
+         all_quiet - {"Pe On", "Pe < Env", "Pe Decay"}),
+        ("Filter Freq 15 kHz -> filtre grubu yazılır", sim(Filter_Freq=15000),
+         all_quiet - {"F On", "Filter Type", "Filter Freq", "Filter Res"}),
+        ("Highpass -> filtre grubu yazılır", sim(Filter_Type="Highpass"),
+         all_quiet - {"F On", "Filter Type", "Filter Freq", "Filter Res"}),
+        ("FFreq 20 kHz sınırda etkisiz", sim(Filter_Freq=20000), all_quiet),
+        ("Gate -> Trigger Mode yazılır", sim(Trigger_Mode="Gate"), all_quiet - {"Trigger Mode"}),
+        ("otomasyonlu Detune yazılır", sim(auto=("Detune",)), all_quiet - {"Detune"}),
+    ]
+    bad = [name for name, d, want in cases if gone(d, rules) != want]
+    check("Simpler etkisiz kural tablosu", not bad, str(bad) if bad else f"{len(cases)} durum")
+    check("Volume hiçbir durumda atılmaz", all("Volume" not in gone(d, rules) for _, d, _ in cases))
+
+
 if __name__ == "__main__":
     full = "--no-full" not in sys.argv
+    SET = sys.argv[sys.argv.index("--set") + 1] if "--set" in sys.argv else None
     anyio.run(mcp_tests, full)
     diff_tests()
     neutral_tests()
+    effectless_tests()
     print("\n" + "\n".join(f"{'OK  ' if ok else 'HATA'} {n} {i}" for n, ok, i in results))

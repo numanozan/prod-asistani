@@ -31,8 +31,8 @@ Türkçe konuş, kısa ve net ol.
 | `hub/snapshot_job.py`| Tam okumanın arka plan işi: kilit, durum dosyası          | evet   |
 | `adapters/`          | Üretici adaptörleri (`base.py` ortak arayüz), `producer_pal.py` köprü (sadece okuma) | evet   |
 | `rules/tags.json`    | Kategori, tip, vibe ve bpm kuralları                     | evet   |
-| `rules/snapshot.json`| Snapshot kuralları: Ghost Kick, ölçüm cihazları, native cihaz listesi, kısaltmalar, key_params | evet |
-| `scripts/test_snapshot.py` | Snapshot/diff uçtan uca testi (hub'ı ayrı süreçte açar) | evet |
+| `rules/snapshot.json`| Snapshot kuralları: Ghost Kick, ölçüm cihazları, native cihaz listesi, kısaltmalar, key_params, neutral_values, effectless | evet |
+| `scripts/test_snapshot.py` | Snapshot/diff uçtan uca testi (hub'ı ayrı süreçte açar); `--set zug` ile diff/nötr/Simpler testleri Zug'un snapshot'ında | evet |
 | `docs/`              | `VIZYON.md` (vizyon, kararlar, durum), `ARASTIRMA.md` (araç taraması) | evet   |
 | `library/`           | Üretilen WAV'lar (Ableton Places)                        | hayır  |
 | `db/library.sqlite`  | Veritabanı                                               | hayır  |
@@ -122,6 +122,14 @@ Free planda üretilenlerin ticari kullanımı kısıtlı olabilir; yayınlanacak
 - Nötr değerler (`neutral_values`): `key` raporunda Output/Out/Gain 0 dB, Pan/Balance merkez ve
   zaman tabanlı OLMAYAN cihazda Dry/Wet 100% satırı yazılmaz. Ad tam eşleşir ("S/C Gain" etkilenmez),
   otomasyonlu parametre hep yazılır, cihazın kendisi hiç atılmaz, `full` filtresizdir, JSON'a dokunulmaz.
+- Simpler etkisiz değerleri (`effectless`, sadece `key`): kural "default'a eşit mi" değil "etkisi var mı".
+  Koşullu gruplar: S Start 0% + S Length 100%; Transpose 0; Detune 0; Pe < Env 0 (→ Pe On/Pe < Env/Pe Decay);
+  Lowpass + FFreq ≥ 20 kHz + FRes 0 (→ F On/Type/FFreq/FRes); Trigger Mode = Trigger. Grubun koşullarından biri
+  tutmazsa hepsi yazılır; otomasyonlu parametre hep yazılır; Volume hep yazılır. Simpler modu zincirde:
+  `Simpler[One-Shot](dosya.wav)`. JSON ve `full` aynı kalır.
+- VST tespiti: Producer Pal okumada format/vendor vermiyor (sadece create-device veriyor), tip = Live'ın sınıf
+  adı. Bu yüzden `native_devices`'ta olmayan = VST/AU; üçüncü parti cihaz (Free Clip 2, T-De-Esser 2) listeye
+  girmez. Zincirde `(VST)`; Live parametre açıyorsa değerler yazılır, açmıyorsa `(VST, parametreler görünmüyor)`.
 - Ghost Kick kuralı: `GHOST KICK` muted kontrol kanalıdır; kick'e bağlanan her sidechain buradan
   Post FX ile gelir. Rapor bunları "kick ducking" satırında toplar, diğerleri "özel sidechain".
 - Muted track sınıfları: kontrol kanalı / aynı kaynak dosyayı kullanıyor (audio track, orijinal
