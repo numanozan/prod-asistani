@@ -111,7 +111,8 @@ Adaptörler `adapters/elevenlabs_music.py` ve `adapters/elevenlabs_isolation.py`
 - **`isolate_audio`** (`file`, `name`, `tags`, `start`/`end`, `method`):
   - `method="isolator"` (varsayılan): Voice Isolator, `POST /v1/audio-isolation` (multipart `audio`).
     Gürültü/cızırtı/oda temizliği; doküman "müzikten vokal ayırmaya özel optimize değil" diyor.
-    Sınır 500 MB / 1 saat; girdi WAV, MP3, FLAC, OGG, AIFF, M4A, AAC, OPUS.
+    Sınır 500 MB / 1 saat, **en az 4.6 sn** (dokümanda yok, API hatasından); girdi WAV, MP3, FLAC, OGG, AIFF,
+    M4A, AAC, OPUS. API MP3 döndürüyor, hub WAV'a çeviriyor.
   - `method="stems"`: Eleven Music stem ayırma, `POST /v1/music/stem-separation` (ZIP döner). Vokal stem'i
     `library/vocal/`'e; `keep_all_stems=True` ise diğerleri `library/music/`'e. Ücretli plan ister.
   - `start`/`end` verilirse sadece o aralık WAV'a kesilip gönderilir (kredi süreye göre). Kaynak dosya sadece
@@ -119,8 +120,8 @@ Adaptörler `adapters/elevenlabs_music.py` ve `adapters/elevenlabs_isolation.py`
   - `file`: tam yol ya da `library/` altındaki göreli yol.
 - **Kredi:** Music ~900 kredi/dakika (pricing SSS, plana göre değişir; 12 sn ≈ 180). Voice Isolator 1000
   kredi/dakika (12 sn ≈ 200). Stem ayırmanın maliyeti dokümanda yok. Composition plan oluşturmak (`/v1/music/plan`)
-  ücretsiz ama tool'da yok. Anahtarda `user_read` izni olmadığı için hub bakiyeyi okuyamıyor; tool tahmini
-  krediyi (`estimated_credits`) yazar, kesin tüketim ElevenLabs panelinden.
+  ücretsiz ama tool'da yok. Kesin maliyet yanıtın `character-cost` başlığında gelir; tool bunu
+  `response_headers`'ta, tahmini `estimated_credits`'te döner (5 sn isolation: ikisi de 83 kredi).
 - **Lisans (Eleven Music Terms, Exhibit A, 1.12.2026 okundu):**
 
   | Plan | API | İndirme | Atıf | Streaming dağıtımı (Spotify vb.) | Ticari kullanım |
@@ -347,8 +348,10 @@ Track Tool'un WAV sekmesinin hub hali (`hub/mix_analysis.py` hesap, `hub/mix.py`
   anına bağlı (Zug: elle 21 kapalı/14 otomasyonlu, snapshot'ta 20/13; otomasyonsuz kapalı 7 her ikisinde aynı).
 - Elle okumada rack içleri gözden kaçıyor: KICK ROLL'un Instrument Rack'inde biri GHOST KICK'e, biri VOKAL'e
   bağlı iki compressor var.
-- ElevenLabs API anahtarları izin bazlı: mevcut anahtarda `user_read`, `music_generation`, `audio_isolation`
-  yok (1.12.2026 testinde 401 `missing_permissions`). Yeni bir API'ye geçince önce anahtarın iznine bak.
+- ElevenLabs API anahtarları izin bazlı (panel: Developers → API Keys). 1.12.2026'da `user_read`,
+  `music_generation`, `audio_isolation` açıldı. Yeni bir API'ye geçince önce anahtarın iznine bak.
+- Music API free planda 402 `limited_access` döner ("not available for free users"), kredi harcanmaz.
+- Voice Isolator 4.6 sn'den kısa sesi reddediyor (400 `invalid_audio_duration`); tool bunu önceden yakalar.
 - **30.11 gecesi dersleri:**
   - template1'deki sidechain compressor'larda **S/C EQ 80 Hz high-pass açık** geliyor (Live'ın yeni Compressor
     varsayılanı). Ghost Kick'in sinyali kesildiği için ducking çalışmıyor. Şablonda düzeltilmeli.
@@ -370,10 +373,12 @@ Track Tool'un WAV sekmesinin hub hali (`hub/mix_analysis.py` hesap, `hub/mix.py`
 - Şablon template1 hazır (Templates klasöründe); tam okuması ~10 sn, key raporu ~5.7 bin karakter.
 - Çalışıyor: `analyze_mix` (`scripts/test_mix.py` 30/30; gerçek bir mix + referansla sohbetten henüz denenmedi).
 - Track Tool emekli (`docs/legacy/track-tool.html`).
-- Kuruldu, canlı test bekliyor: `generate_music`, `isolate_audio` (kredisiz testler `scripts/test_music.py`
-  8/8). Canlı test anahtar izni yüzünden yapılamadı: ElevenLabs panelinde API anahtarına `music_generation`
-  ve `audio_isolation` (bakiye için `user_read`) izni verilmeli; Music ayrıca ücretli plan istiyor.
-  Sonra `uv run --no-sync python scripts/test_music.py --live` (12 sn hook + isolation, ~380 kredi).
+- Çalışıyor: `isolate_audio` (isolator) canlı doğrulandı: `fx_siren-doppler_0003.wav` 0–5 sn →
+  `library/vocal/vocal_siren-test_0001.wav` (id 24, test kaydı), 83 kredi, kaynak değişmedi. Gerçek bir vokal
+  kaynağıyla henüz denenmedi. Kredi kullanımı 1.12: 743 / 10.000.
+- Kuruldu, plan bekliyor: `generate_music` (kredisiz testler 8/8). Free planda Music API kapalı (402). Ücretli
+  plana geçince `ELEVENLABS_PLAN=paid` ve `uv run --no-sync python scripts/test_music.py --live`
+  (12 sn kabare hook + isolation, ~380 kredi). `method="stems"` da ücretli plan ister, denenmedi.
 - template1: sidechain compressor'larda S/C EQ 80 Hz high-pass kapatılmalı (ducking çalışmıyor).
 
 ## Sıradaki adımlar

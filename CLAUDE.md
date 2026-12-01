@@ -103,8 +103,10 @@ dokunulmaz. Mevcut dosyalar geriye dönük kırpılmaz.
 - Composition plan v2/v2.5 şeması (`chunks`); v1 şeması desteklenmez. API WAV vermez: MP3 alınır, WAV'a çevrilir.
 - Telifli stil/söz → `bad_prompt` / `bad_composition_plan`; tool `suggestion` döner.
 - `bpm` müzik/vokalde tip'ten bağımsız (`check_tags(bpm_any_tip=True)`); ton tag'i ör. `aminor`.
+- Voice Isolator en az 4.6 sn ister. Kesin kredi yanıtın `character-cost` başlığında.
 - isolate_audio kaynak dosyayı sadece okur; `start`/`end` varsa kesit bellekte WAV'a çevrilip gönderilir.
-- API anahtarı izin bazlı: `music_generation`, `audio_isolation` (bakiye için `user_read`) açık olmalı.
+- API anahtarı izin bazlı: `music_generation`, `audio_isolation`, `user_read` açık (1.12.2026).
+  Hesap free: Music API 402 döner.
 
 **Plan / lisans:** `.env`'deki `ELEVENLABS_PLAN` (`free` / `paid`) her üretimde `sounds.plan`'a yazılır.
 Free planda üretilenlerin ticari kullanımı kısıtlı olabilir; yayınlanacak track'te kullanmadan önce bak.

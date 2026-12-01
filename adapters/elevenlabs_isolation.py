@@ -5,7 +5,8 @@ Doküman (2026-12-01 okundu):
   https://elevenlabs.io/docs/overview/capabilities/voice-isolator
 - POST /v1/audio-isolation, multipart: `audio` (dosya), `file_format` ("other" ya da
   "pcm_s16le_16" = 16 kHz mono ham PCM; biz hep "other" ile WAV gönderiyoruz).
-- Girdi: AAC, AIFF, OGG, MP3, OPUS, WAV, FLAC, M4A (+ video). En fazla 500 MB ve 1 saat.
+- Girdi: AAC, AIFF, OGG, MP3, OPUS, WAV, FLAC, M4A (+ video). En fazla 500 MB ve 1 saat;
+  en az 4.6 sn (dokümanda yok, API hatasından).
 - Maliyet: dakika başına 1000 kredi (docs "1000 characters per minute", pricing "1,000 per minute").
 - Çıktı formatı dokümanda yazmıyor; hub gelen sesi çözüp 16-bit WAV'a çevirir.
 - Doküman: "Not specifically optimized for isolating vocals from music." Şarkıdan vokal için
@@ -24,6 +25,7 @@ MODEL = "voice_isolator"  # API model id vermiyor
 INPUT_EXTS = {".aac", ".aif", ".aiff", ".ogg", ".mp3", ".opus", ".wav", ".flac", ".m4a"}
 MAX_BYTES = 500 * 1024 * 1024
 MAX_SECONDS = 3600
+MIN_SECONDS = 4.6  # dokümanda yok; API 400 invalid_audio_duration (2026-12-01)
 CREDITS_PER_MIN = 1000
 LICENSE = "ElevenLabs Voice Isolator - çıktının hakkı kaynak kaydın hakkına bağlı"
 
@@ -46,6 +48,8 @@ class ElevenLabsIsolation:
         if len(data) > MAX_BYTES:
             raise GenerationError(f"Gönderilecek veri 500 MB'ı aşıyor ({len(data) / 2**20:.0f} MB); "
                                   "start/end ile kısalt.")
+        if dur < MIN_SECONDS:
+            raise GenerationError(f"Ses {dur:.2f} sn; Voice Isolator en az {MIN_SECONDS} sn istiyor.")
         if dur > MAX_SECONDS:
             raise GenerationError(f"Süre 1 saati aşıyor ({dur / 60:.0f} dk); start/end ile kısalt.")
         resp = el.post("/v1/audio-isolation", files={"audio": (fname, data, "application/octet-stream")},
