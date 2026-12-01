@@ -4,7 +4,7 @@
 > çelişki olursa bu dosya kazanır.
 
 Bu dosya projenin hafızası. Yeni bir sohbete ya da Claude Code oturumuna başlarken önce bunu oku.
-Son güncelleme: 30 Kasım 2026.
+Son güncelleme: 1 Aralık 2026.
 
 ## Nereden çıktı
 
@@ -80,8 +80,9 @@ PC:      Claude Desktop (sohbet + MCP)                 |
 
 ## Hub ne yapıyor
 
-Tool'lar: `ping`, `generate_sound`, `search_library`, `list_tag_rules`, `rate_sound`, `analyze_sound`,
-`project_snapshot`, `project_snapshot_status`, `project_report`, `project_diff`, `analyze_mix`.
+Tool'lar: `ping`, `generate_sound`, `generate_music`, `isolate_audio`, `search_library`, `list_tag_rules`,
+`rate_sound`, `analyze_sound`, `project_snapshot`, `project_snapshot_status`, `project_report`, `project_diff`,
+`analyze_mix`.
 
 - Üretim: ElevenLabs Sound Effects (model `eleven_text_to_sound_v3`). Süre 0.5–30 sn, `prompt_influence` 0–1.
 - Kayıt: sondaki sessizlik 30 ms fade ile kırpılır, dosya `<kategori>_<ad>_<NNNN>.wav` olarak `library/<kategori>/` altına gider.
@@ -89,6 +90,50 @@ Tool'lar: `ping`, `generate_sound`, `search_library`, `list_tag_rules`, `rate_so
 - Analiz (librosa): brightness, hardness, boominess, sharpness, noisiness, attack, decay, loudness (aktif kısım), ends_abruptly, metallic. AudioCommons timbral_models numpy 2 ile çalışmadığı için librosa kullanıldı.
 - Tag kuralları: `tip` (oneshot/loop) zorunlu, `bpm` sadece loop'ta, sözlükte olmayan vibe tag'i uyarıyla kabul edilir. Bilinmeyen parametre hata verir.
 - Puan (1–5): teknik kalite ve kullanılabilirlik, bağlamdan bağımsız. "Nerede işe yarar" bilgisi nota yazılır.
+
+### Vokal hattı: `generate_music` ve `isolate_audio` (1 Aralık 2026)
+
+Adaptörler `adapters/elevenlabs_music.py` ve `adapters/elevenlabs_isolation.py` (ortak HTTP/hata:
+`elevenlabs_common.py`). Çıktı her zaman 16-bit WAV; DB'de `lyrics` ve `source_file` sütunları (şema v4).
+
+- **`generate_music`** (Eleven Music, `POST /v1/music`, varsayılan model `music_v2_5`):
+  - Basit mod: `prompt` + `length` (sn, 3–300). Ya da composition plan: `sections` listesi, her bölüm
+    `name`, `lyrics`, `positive_styles`, `negative_styles`, `duration_ms` (3000–120000; en fazla 30 satır,
+    satır başına 200 karakter). v2/v2.5 şemasında bölüm = "chunk", metin `[Bölüm adı]\nsözler`.
+  - `bpm` ve `key` ayrı parametre; tool stillere "125 BPM", "A minor" diye ekler. `styles` = her bölüme ortak stil.
+  - `force_instrumental` (sadece prompt modunda), `a_cappella` (API'de ayrı mod yok; stile "a cappella" ve
+    enstrüman negatifleri ekler, garanti değil).
+  - Kayıt: vokal varsa `library/vocal/`, yoksa `library/music/`. DB: prompt (ya da bölüm stilleri), sözler,
+    model, plan, süre, tam istek gövdesi `params`'ta. bpm burada tip'ten bağımsız kabul edilir.
+  - Telifli stil/söz (sanatçı, şarkı adı): API `bad_prompt` / `bad_composition_plan` döner; tool hatayı ve
+    API'nin önerdiği alternatifi `suggestion` alanında verir, kredi harcanmaz.
+  - Format: API WAV vermiyor; `mp3_48000_192` istenir, hub WAV'a çevirir (MP3 saklanmaz).
+- **`isolate_audio`** (`file`, `name`, `tags`, `start`/`end`, `method`):
+  - `method="isolator"` (varsayılan): Voice Isolator, `POST /v1/audio-isolation` (multipart `audio`).
+    Gürültü/cızırtı/oda temizliği; doküman "müzikten vokal ayırmaya özel optimize değil" diyor.
+    Sınır 500 MB / 1 saat; girdi WAV, MP3, FLAC, OGG, AIFF, M4A, AAC, OPUS.
+  - `method="stems"`: Eleven Music stem ayırma, `POST /v1/music/stem-separation` (ZIP döner). Vokal stem'i
+    `library/vocal/`'e; `keep_all_stems=True` ise diğerleri `library/music/`'e. Ücretli plan ister.
+  - `start`/`end` verilirse sadece o aralık WAV'a kesilip gönderilir (kredi süreye göre). Kaynak dosya sadece
+    okunur, asla değişmez/silinmez. DB'ye `source_file`, aralık, model, plan ve `isolated` tag'i yazılır.
+  - `file`: tam yol ya da `library/` altındaki göreli yol.
+- **Kredi:** Music ~900 kredi/dakika (pricing SSS, plana göre değişir; 12 sn ≈ 180). Voice Isolator 1000
+  kredi/dakika (12 sn ≈ 200). Stem ayırmanın maliyeti dokümanda yok. Composition plan oluşturmak (`/v1/music/plan`)
+  ücretsiz ama tool'da yok. Anahtarda `user_read` izni olmadığı için hub bakiyeyi okuyamıyor; tool tahmini
+  krediyi (`estimated_credits`) yazar, kesin tüketim ElevenLabs panelinden.
+- **Lisans (Eleven Music Terms, Exhibit A, 1.12.2026 okundu):**
+
+  | Plan | API | İndirme | Atıf | Streaming dağıtımı (Spotify vb.) | Ticari kullanım |
+  |---|---|---|---|---|---|
+  | Free | yok | yok | zorunlu | yasak | film/TV/radyo/oyun hariç izinli (ama indirme ve API yok) |
+  | Starter | var | 30 dk/ay | yok | **yasak** | film/TV/radyo/oyun hariç |
+  | Creator | var | 250 dk/ay | yok | izinli | film/TV/radyo/oyun hariç |
+  | Pro | var | 500 dk/ay | yok | izinli | film/TV/radyo/oyun hariç, WAV indirme |
+
+  Sonuç: **free planda Music fiilen kullanılamaz** (API yok). Parçaya girip Spotify'a çıkacak vokal için en az
+  **Creator** gerekir; Starter'da üretilen yayınlanamaz. Plan düşürülse de çıktı üretildiği planın şartlarına
+  bağlı kalır. Kişisel kullanım ("For Individual Use Only"). Her kayıtta `sounds.plan` var.
+  Voice Isolator çıktısının hakkı kaynak kaydın hakkına bağlıdır (1920'ler kaydı: telif durumuna ayrıca bak).
 
 ### Proje okuma akışı
 
@@ -262,6 +307,11 @@ Track Tool'un WAV sekmesinin hub hali (`hub/mix_analysis.py` hesap, `hub/mix.py`
 - 2026-11-30: `analyze_mix` Track Tool tanımlarıyla (aynı 7 bant, aynı kare/bölüm mantığı); standarttan sapan
   yerlerde standart kullanıldı. Referanslar mix'in integrated LUFS'una eşitlenip bantlar öyle karşılaştırılır.
   Veri `analiz/` altında (repo klasöründe, git dışı), süre ~20 sn olduğu için senkron.
+- 2026-12-01: **Vokal hattı kuruldu:** `generate_music` (Eleven Music, `music_v2_5`, composition plan) ve
+  `isolate_audio` (Voice Isolator, opsiyonel Music stem ayırma). Yeni kategoriler `vocal` ve `music` (eski `vox`
+  kategorisi duruyor, içinde 1 ses var). Çıktı WAV; DB şema v4: `lyrics`, `source_file`.
+- 2026-12-01: Eleven Music'ten yayınlanacak parça için malzeme üretilecekse plan en az **Creator** olmalı
+  (Starter'da streaming dağıtımı yasak, free'de API yok).
 - 2026-11-29: **Simpler etkisiz değer kuralı** (key raporu): "default'a eşit mi" değil "etkisi var mı";
   koşullu gruplar `rules/snapshot.json` → `effectless`. Simpler modu zincirde yazılır.
 
@@ -297,9 +347,21 @@ Track Tool'un WAV sekmesinin hub hali (`hub/mix_analysis.py` hesap, `hub/mix.py`
   anına bağlı (Zug: elle 21 kapalı/14 otomasyonlu, snapshot'ta 20/13; otomasyonsuz kapalı 7 her ikisinde aynı).
 - Elle okumada rack içleri gözden kaçıyor: KICK ROLL'un Instrument Rack'inde biri GHOST KICK'e, biri VOKAL'e
   bağlı iki compressor var.
+- ElevenLabs API anahtarları izin bazlı: mevcut anahtarda `user_read`, `music_generation`, `audio_isolation`
+  yok (1.12.2026 testinde 401 `missing_permissions`). Yeni bir API'ye geçince önce anahtarın iznine bak.
+- **30.11 gecesi dersleri:**
+  - template1'deki sidechain compressor'larda **S/C EQ 80 Hz high-pass açık** geliyor (Live'ın yeni Compressor
+    varsayılanı). Ghost Kick'in sinyali kesildiği için ducking çalışmıyor. Şablonda düzeltilmeli.
+  - EQ Eight'lerde sadece kullanılan bantlar açık olsun.
+  - Prompt'lu drum üreticileri (DD-Shooter, Sonura Flow) ve ElevenLabs SFX gümbürtülü kick'te zayıf. Kick için
+    parametreli synth (DS Kick) daha iyi.
+  - Rumble denemesi: kick kopyası → Hybrid Reverb (Dark Hall, Algorithm, DH BassMult, Modulation 0) → mono →
+    paralel SUB/MID rack. Ableton Reverb'de early reflections, ER Spin ve düşük Density low end'de phasing ve
+    hışırtı yapıyor. Sonuç tatmin edici değildi; hazır offbeat rumble sample yolu hâlâ en güvenilir yol.
+  - Ses tasarımında Claude iskeleti ve mantığı kurar, ince ayarı Numan kulakla yapar.
 - Ölçüm kulakla çoğunlukla örtüştü (boğuk kick, koyu hat, vuruşlu/vuruşsuz attack). Yanıldığı yerler düzeltildi; daha fazla ölçüm mühendisliğine girilmeyecek.
 
-## Durum (30 Kasım 2026)
+## Durum (1 Aralık 2026)
 
 - Çalışıyor: hub, ElevenLabs adaptörü (free plan), kütüphane (20 ses, puanlı), Ableton Places.
 - Çalışıyor: Producer Pal köprüsü (sadece okuma), arka plan snapshot, chains, status, report, diff (Zug'da
@@ -308,6 +370,11 @@ Track Tool'un WAV sekmesinin hub hali (`hub/mix_analysis.py` hesap, `hub/mix.py`
 - Şablon template1 hazır (Templates klasöründe); tam okuması ~10 sn, key raporu ~5.7 bin karakter.
 - Çalışıyor: `analyze_mix` (`scripts/test_mix.py` 30/30; gerçek bir mix + referansla sohbetten henüz denenmedi).
 - Track Tool emekli (`docs/legacy/track-tool.html`).
+- Kuruldu, canlı test bekliyor: `generate_music`, `isolate_audio` (kredisiz testler `scripts/test_music.py`
+  8/8). Canlı test anahtar izni yüzünden yapılamadı: ElevenLabs panelinde API anahtarına `music_generation`
+  ve `audio_isolation` (bakiye için `user_read`) izni verilmeli; Music ayrıca ücretli plan istiyor.
+  Sonra `uv run --no-sync python scripts/test_music.py --live` (12 sn hook + isolation, ~380 kredi).
+- template1: sidechain compressor'larda S/C EQ 80 Hz high-pass kapatılmalı (ducking çalışmıyor).
 
 ## Sıradaki adımlar
 
@@ -316,12 +383,13 @@ Track Tool'un WAV sekmesinin hub hali (`hub/mix_analysis.py` hesap, `hub/mix.py`
 2. **Toplu "amelelik" komutları** (BPM değişince ducking release'lerini toplu güncellemek, şablon zinciriyle yeni
    track açmak vb.): kod yazmadan, gerçek şarkılarda sohbetten Producer Pal ile yapılacak. Tekrar edenler sonra
    hub'a alınır.
-3. **Vokal sample hattı:** ElevenLabs Audio Isolation adaptörü. Önce Numan'ın kullandığı online vocal remover'la
-   aynı sample üzerinde kör A/B. İyiyse temizlenen vokal tag'lerle kütüphaneye girer.
+3. **Vokal sample hattı: kuruldu, A/B testi bekliyor.** `generate_music` + `isolate_audio` hazır (anahtar izni
+   ve plan açılınca canlı test). Sırada: Numan'ın kullandığı online vocal remover'la aynı sample üzerinde kör
+   A/B (isolator ve stems ikisi de). İyiyse temizlenen vokal tag'lerle kütüphaneye girer.
 4. **Kulak** (track bazlı canlı ölçüm, frekans çakışması): kurulmadan önce ayrı bir sohbette kapsam, giriş noktası
    ve kullanım şekli kararlaştırılacak. Küçük, geri alınabilir adımlarla.
 5. İleride: drum üreticisi denemeleri (DD-Shooter / Sonura Flow elle; olmazsa Stable Audio 3.0 Small SFX), VST'ler,
-   Extensions SDK (Live 13); Eleven Music küçük testi, Voice Changer, CLAP araması; `analyze_mix`'e
+   Extensions SDK (Live 13); Voice Changer, CLAP araması; `analyze_mix`'e
    `ref_start`/`ref_end`.
 
 ## Nasıl devam edilir

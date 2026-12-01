@@ -1,16 +1,18 @@
 {
-  "_not": "Kalıcı tag sözlüğü. category -> library/ altındaki klasör. tip zorunlu (tek değer). vibe serbest: sözlükte olmayan tag kabul edilir ama uyarı döner. bpm sadece tip=loop iken.",
+  "_not": "Kalıcı tag sözlüğü. category -> library/ altındaki klasör. tip zorunlu (tek değer). vibe serbest: sözlükte olmayan tag kabul edilir ama uyarı döner. bpm sadece tip=loop iken (generate_music hariç: müzik/vokalde her tipte).",
   "categories": [
     "kick", "rumble", "clap", "snare", "hat", "ride", "crash", "perc",
     "loop", "stab", "synth", "bass", "vox", "fx", "riser", "downlifter",
-    "impact", "atmos", "noise", "misc"
+    "impact", "atmos", "noise", "misc",
+    "vocal", "music"
   ],
   "tip": ["oneshot", "loop"],
   "vibe": [
     "distorted", "saturated", "metallic", "industrial", "dry", "wet", "reverb",
     "short", "long", "tight", "open", "closed", "bright", "dark", "lofi",
     "punchy", "aggressive", "acid", "schranz", "hardtechno", "noise", "swell",
-    "diffuse", "notransient", "airy", "rolling", "hypnotic", "raw"
+    "diffuse", "notransient", "airy", "rolling", "hypnotic", "raw",
+    "isolated", "acappella", "stem", "sung", "spoken", "vintage", "melancholic", "cabaret"
   ],
   "bpm": {"min": 60, "max": 250, "suggested": [136, 140, 145, 150, 155, 160]}
 }

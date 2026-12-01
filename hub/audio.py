@@ -114,3 +114,77 @@ def trim_tail(audio: bytes) -> TrimResult:
         w.setframerate(sr)
         w.writeframes(np.round(out).astype("<i2").tobytes())
     return TrimResult(buf.getvalue(), original, cut / sr, True)
+
+
+# --- format çevirme (Music / Isolation) -------------------------------------
+
+def _encode_wav16(x: np.ndarray, sr: int) -> bytes:
+    """float (-1..1), şekil (n, kanal) -> 16-bit PCM WAV."""
+    pcm = np.round(np.clip(x, -1.0, 1.0) * 32767).astype("<i2")
+    buf = BytesIO()
+    with wave.open(buf, "wb") as w:
+        w.setnchannels(pcm.shape[1])
+        w.setsampwidth(2)
+        w.setframerate(sr)
+        w.writeframes(pcm.tobytes())
+    return buf.getvalue()
+
+
+def decode(data: bytes) -> tuple[np.ndarray, int]:
+    """Bellekteki sesi (MP3/WAV/FLAC/OGG...) float32 (n, kanal) olarak çözer."""
+    import soundfile as sf
+    try:
+        x, sr = sf.read(BytesIO(data), dtype="float32", always_2d=True)
+        return x, sr
+    except Exception:
+        # soundfile çözemezse geçici dosya üzerinden librosa (ör. m4a)
+        import os
+        import tempfile
+
+        import librosa
+        fd, tmp = tempfile.mkstemp(suffix=".bin")
+        try:
+            with os.fdopen(fd, "wb") as f:
+                f.write(data)
+            y, sr = librosa.load(tmp, sr=None, mono=False)
+        finally:
+            os.unlink(tmp)
+        y = np.atleast_2d(y).T.astype(np.float32)
+        return y, int(sr)
+
+
+def to_wav16(data: bytes) -> bytes:
+    """API'den gelen sesi (MP3 vb.) Ableton için 16-bit WAV'a çevirir."""
+    if data[:4] == b"RIFF":
+        return data
+    x, sr = decode(data)
+    return _encode_wav16(x, sr)
+
+
+def read_range_wav16(path, start_s: float | None, end_s: float | None) -> tuple[bytes, float]:
+    """Dosyanın [start, end] aralığını 16-bit WAV olarak döndürür (kaynağa dokunmaz).
+    Dönen: (wav, süre_sn)."""
+    from pathlib import Path
+
+    import soundfile as sf
+    path = Path(path)
+    try:
+        x, sr = sf.read(str(path), dtype="float32", always_2d=True)
+    except Exception:
+        x, sr = decode(path.read_bytes())
+    n = x.shape[0]
+    a = 0 if start_s is None else int(round(start_s * sr))
+    b = n if end_s is None else int(round(end_s * sr))
+    a, b = max(0, a), min(n, b)
+    if b - a < int(0.1 * sr):
+        raise ValueError(f"Aralık çok kısa ya da dosyanın dışında (dosya {n / sr:.1f} sn).")
+    return _encode_wav16(x[a:b], sr), (b - a) / sr
+
+
+def duration_of(path) -> float:
+    import soundfile as sf
+    try:
+        return float(sf.info(str(path)).duration)
+    except Exception:
+        x, sr = decode(open(path, "rb").read())
+        return x.shape[0] / sr

@@ -82,6 +82,11 @@ MIGRATIONS: list[str] = [
     ALTER TABLE sounds ADD COLUMN original_duration_s REAL;
     UPDATE sounds SET original_duration_s = duration_s;
     """,
+    # 4: Eleven Music sözleri ve isolate_audio'nun kaynak dosyası
+    """
+    ALTER TABLE sounds ADD COLUMN lyrics TEXT;
+    ALTER TABLE sounds ADD COLUMN source_file TEXT;
+    """,
 ]
 
 
@@ -146,7 +151,10 @@ class TagCheck:
     warnings: list[str] = field(default_factory=list)
 
 
-def check_tags(category: str, tip: str, vibes: list[str] | None, bpm: int | None) -> TagCheck:
+def check_tags(category: str, tip: str, vibes: list[str] | None, bpm: int | None,
+               bpm_any_tip: bool = False, extra_tags: list[str] | None = None) -> TagCheck:
+    """bpm_any_tip: müzik/vokal için bpm oneshot'ta da kabul edilir.
+    extra_tags: sözlük kontrolü olmadan eklenen tag'ler (ör. ton 'aminor', 'isolated')."""
     rules = load_rules()
     category = normalize_tag(category)
     if category not in rules["categories"]:
@@ -155,7 +163,7 @@ def check_tags(category: str, tip: str, vibes: list[str] | None, bpm: int | None
     if tip not in rules["tip"]:
         raise ValueError(f"tip zorunlu ve şunlardan biri olmalı: {', '.join(rules['tip'])}")
     if bpm is not None:
-        if tip != "loop":
+        if tip != "loop" and not bpm_any_tip:
             raise ValueError("bpm sadece tip='loop' iken verilebilir.")
         lo, hi = rules["bpm"]["min"], rules["bpm"]["max"]
         if not lo <= bpm <= hi:
@@ -171,6 +179,7 @@ def check_tags(category: str, tip: str, vibes: list[str] | None, bpm: int | None
         if t not in rules["vibe"]:
             warnings.append(f"'{t}' vibe sözlüğünde yok, yine de eklendi (rules/tags.json).")
         clean.add(t)
+    clean |= {normalize_tag(t) for t in extra_tags or [] if normalize_tag(t)}
     tags = sorted(clean | {category, tip} | ({f"{bpm}bpm"} if bpm else set()))
     return TagCheck(category, tip, bpm, tags, warnings)
 
@@ -205,7 +214,8 @@ class SavedSound:
 
 
 def save(result: GenerationResult, *, prompt: str, adapter: str, name: str, check: TagCheck,
-         analyzer: Analyzer | None = None) -> SavedSound:
+         analyzer: Analyzer | None = None, lyrics: str | None = None,
+         source_file: str | None = None) -> SavedSound:
     name = short_name(name)
     if result.plan is not None and result.plan not in PLANS:
         raise ValueError(f"Geçersiz plan '{result.plan}', olmalı: {PLANS}")
@@ -223,13 +233,13 @@ def save(result: GenerationResult, *, prompt: str, adapter: str, name: str, chec
         cur = con.execute(
             """INSERT INTO sounds (file, category, prompt, adapter, model, license, plan, tip, bpm,
                    name, seq, duration_s, original_duration_s, sample_rate, channels, params,
-                   created_at)
-               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                   created_at, lyrics, source_file)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
             (path.relative_to(LIBRARY_DIR).as_posix(), check.category, prompt, adapter,
              result.model, result.license, result.plan, check.tip, check.bpm, name, seq,
              duration, trim.original_duration_s, sr, ch,
              json.dumps(result.params, ensure_ascii=False),
-             datetime.now().isoformat(timespec="seconds")),
+             datetime.now().isoformat(timespec="seconds"), lyrics, source_file),
         )
         sound_id = cur.lastrowid
         con.executemany("INSERT INTO sound_tags (sound_id, tag) VALUES (?, ?)",
@@ -330,8 +340,8 @@ def search(text: str | None = None, tags: list[str] | None = None, category: str
         order_expr = "sf.value"
     sql = [f"SELECT s.* FROM sounds s {join} WHERE 1=1"]
     if text:
-        sql.append("AND (s.prompt LIKE ? OR s.name LIKE ? OR s.notes LIKE ?)")
-        args += [f"%{text}%"] * 3
+        sql.append("AND (s.prompt LIKE ? OR s.name LIKE ? OR s.notes LIKE ? OR s.lyrics LIKE ?)")
+        args += [f"%{text}%"] * 4
     if category:
         sql.append("AND s.category = ?")
         args.append(normalize_tag(category))
@@ -374,6 +384,8 @@ def search(text: str | None = None, tags: list[str] | None = None, category: str
             "notes": r["notes"],
             "features": feat_map[r["id"]],
             "prompt": r["prompt"],
+            "lyrics": r["lyrics"],
+            "source_file": r["source_file"],
             "model": r["model"],
             "plan": r["plan"],
             "duration_s": round(r["duration_s"], 2) if r["duration_s"] else None,

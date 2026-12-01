@@ -31,10 +31,11 @@ Türkçe konuş, kısa ve net ol.
 | `hub/snapshot_job.py`| Tam okumanın arka plan işi: kilit, durum dosyası          | evet   |
 | `hub/mix_analysis.py`| Mix ölçümü (Track Tool WAV sekmesinin Python hali): LUFS, true peak, bantlar, stereo, bölümler, karşılaştırma | evet |
 | `hub/mix.py`         | `analyze_mix` akışı: dosya/referans bulma, tablo raporu, JSON | evet |
-| `adapters/`          | Üretici adaptörleri (`base.py` ortak arayüz), `producer_pal.py` köprü (sadece okuma) | evet   |
+| `adapters/`          | Üretici adaptörleri (`base.py` ortak arayüz; `elevenlabs_sfx`, `elevenlabs_music` (+stem ayırma), `elevenlabs_isolation`, ortak HTTP `elevenlabs_common`), `producer_pal.py` köprü (sadece okuma) | evet   |
 | `rules/tags.json`    | Kategori, tip, vibe ve bpm kuralları                     | evet   |
 | `rules/snapshot.json`| Snapshot kuralları: Ghost Kick, ölçüm cihazları, native cihaz listesi, kısaltmalar, key_params, neutral_values, effectless | evet |
 | `scripts/test_snapshot.py` | Snapshot/diff uçtan uca testi (hub'ı ayrı süreçte açar); `--set zug` ile diff/nötr/Simpler testleri Zug'un snapshot'ında | evet |
+| `scripts/test_music.py` | generate_music / isolate_audio: kredisiz kontroller; `--live` gerçek API (~380 kredi) | evet |
 | `scripts/test_mix.py`| analyze_mix testi: bilinen sinyaller (pyloudnorm ile), MCP üzerinden uçtan uca | evet |
 | `docs/`              | `VIZYON.md` (vizyon, kararlar, durum), `ARASTIRMA.md` (araç taraması), `legacy/track-tool.html` (emekli Track Tool, arşiv) | evet   |
 | `analiz/export/`     | Live'dan alınan mix export'ları                          | hayır  |
@@ -59,6 +60,8 @@ Türkçe konuş, kısa ve net ol.
 | `project_report` | Son TAMAMLANMIŞ snapshot'ın raporu, diskten, anında. `detail` = key / full / chains, `track` = tek track (grupsa alt track'leriyle) |
 | `project_diff`   | Bir set'in son iki snapshot'ını karşılaştırır, sadece gerçek değişiklikleri yazar; otomasyonlu değer farkları sonda tek satırda sayılır |
 
+| `generate_music` | Eleven Music: `prompt`+`length` ya da `sections` (name, lyrics, positive/negative_styles, duration_ms); `bpm`/`key` stile eklenir; `force_instrumental`, `a_cappella`, `model_id` (music_v2_5). `library/vocal/` ya da `library/music/` |
+| `isolate_audio`  | Vokal ayırma: `file`, `name`, `tags`, `start`/`end`; `method` = `isolator` (Voice Isolator) ya da `stems` (Music stem ayırma). Kaynak dosyaya dokunulmaz. `library/vocal/`, `isolated` tag'i |
 | `analyze_mix`    | Mix export'unu ölçer, referanslarla karşılaştırır. `file` boşsa `analiz/export`'taki en yeni; `references` boşsa `analiz/referans/<song>/` (song boşsa açık set adı, yoksa son snapshot'ın set adı); `start`/`end` sadece mix'e. Kompakt tablo döner, tam JSON `analiz/sonuclar/`'a |
 
 Tanınmayan parametre sessizce yok sayılmaz, hata döner (`server._forbid_unknown_args`).
@@ -92,6 +95,16 @@ dokunulmaz. Mevcut dosyalar geriye dönük kırpılmaz.
   empty concrete hangar, distant". En iyi sonuç bu.
 - Tutmayan: zamansal yapı (yükselip sönme, sıralı olaylar) ve nota/perde. Zarfı ve perdeyi
   Ableton'da kendin şekillendir.
+
+**Eleven Music / Isolation** (`adapters/elevenlabs_music.py`, `elevenlabs_isolation.py`; ayrıntı VIZYON.md):
+- Music API sadece ücretli planda. Yayınlanacak (streaming) parça için en az Creator; Starter'da streaming yasak,
+  free'de API ve indirme yok, atıf zorunlu. Film/TV/radyo/oyun sadece Enterprise.
+- Kredi: Music ~900/dk, Voice Isolator 1000/dk, stem ayırma dokümanda yok. Testleri 10–15 sn tut.
+- Composition plan v2/v2.5 şeması (`chunks`); v1 şeması desteklenmez. API WAV vermez: MP3 alınır, WAV'a çevrilir.
+- Telifli stil/söz → `bad_prompt` / `bad_composition_plan`; tool `suggestion` döner.
+- `bpm` müzik/vokalde tip'ten bağımsız (`check_tags(bpm_any_tip=True)`); ton tag'i ör. `aminor`.
+- isolate_audio kaynak dosyayı sadece okur; `start`/`end` varsa kesit bellekte WAV'a çevrilip gönderilir.
+- API anahtarı izin bazlı: `music_generation`, `audio_isolation` (bakiye için `user_read`) açık olmalı.
 
 **Plan / lisans:** `.env`'deki `ELEVENLABS_PLAN` (`free` / `paid`) her üretimde `sounds.plan`'a yazılır.
 Free planda üretilenlerin ticari kullanımı kısıtlı olabilir; yayınlanacak track'te kullanmadan önce bak.
